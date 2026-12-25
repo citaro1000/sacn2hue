@@ -1,0 +1,322 @@
+/* sacn2hue – Oberfläche
+   Die Seite ist dunkel wie der Platz hinter der Bühne. Farbe kommt nur von den
+   Lampen selbst; Bernstein markiert, was sich bedienen lässt. */
+
+@font-face { font-family: "Barlow"; font-weight: 400; font-display: swap; src: url("fonts/barlow-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 500; font-display: swap; src: url("fonts/barlow-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow"; font-weight: 600; font-display: swap; src: url("fonts/barlow-latin-600-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 500; font-display: swap; src: url("fonts/barlow-condensed-latin-500-normal.woff2") format("woff2"); }
+@font-face { font-family: "Barlow Condensed"; font-weight: 600; font-display: swap; src: url("fonts/barlow-condensed-latin-600-normal.woff2") format("woff2"); }
+
+:root {
+  color-scheme: dark;
+  --ink: #121821;
+  --raise: #19212d;
+  --field: #0b1017;
+  --rule: #283241;
+  --text: #e9edf3;
+  --muted: #94a2b6;
+  --amber: #ffb65c;
+  --on-amber: #1d1304;
+  --ok: #5fd38d;
+  --bad: #ff8172;
+  --sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --narrow: "Barlow Condensed", "Barlow", system-ui, sans-serif;
+  --page: 60rem;
+  --gutter: clamp(16px, 4vw, 40px);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--ink);
+  color: var(--text);
+  font: 400 16px/1.45 var(--sans);
+  word-spacing: 0.05em;
+  -webkit-text-size-adjust: 100%;
+}
+
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+[hidden] { display: none !important; }
+
+/* ------------------------------------------------------------ Kopfzeile */
+
+.top { background: var(--ink); border-bottom: 1px solid var(--rule); }
+
+.top-inner {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 14px var(--gutter);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "title switch" "signals signals";
+  align-items: center;
+  gap: 10px 20px;
+}
+
+h1 {
+  grid-area: title;
+  margin: 0;
+  font: 600 26px/1 var(--narrow);
+  letter-spacing: 0.02em;
+}
+
+.signals {
+  grid-area: signals;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 15px;
+}
+.signals li { display: grid; grid-template-columns: 12px 2.6rem 1fr; align-items: baseline; gap: 8px; }
+.sig-name { font-weight: 600; }
+.sig-text { color: var(--muted); }
+.signals li[data-state="ok"] .sig-text,
+.signals li[data-state="error"] .sig-text { color: var(--text); }
+
+.led {
+  width: 10px; height: 10px; border-radius: 50%;
+  align-self: start; margin-top: 6px;
+  box-shadow: inset 0 0 0 2px var(--rule);
+}
+[data-state="idle"] > .led { box-shadow: inset 0 0 0 2px var(--muted); }
+[data-state="ok"] > .led { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+[data-state="busy"] > .led { background: var(--amber); box-shadow: none; animation: pulse 1s ease-in-out infinite; }
+[data-state="error"] > .led { background: var(--bad); box-shadow: none; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+
+.switch {
+  grid-area: switch;
+  display: inline-flex; align-items: center; gap: 10px;
+  min-height: 44px; padding: 0;
+  background: none; border: 0; color: inherit; cursor: pointer;
+  font: 500 15px var(--sans);
+}
+.switch-track {
+  position: relative; width: 46px; height: 26px; border-radius: 13px;
+  background: var(--field); box-shadow: inset 0 0 0 1px var(--rule);
+  transition: background-color 0.15s;
+}
+.switch-knob {
+  position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s, background-color 0.15s;
+}
+.switch[aria-checked="true"] .switch-track { background: var(--amber); box-shadow: none; }
+.switch[aria-checked="true"] .switch-knob { transform: translateX(20px); background: var(--on-amber); }
+
+/* -------------------------------------------------------------- Inhalt */
+
+main { max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter) 40px; }
+
+section { padding: 26px 0 30px; border-top: 1px solid var(--rule); }
+#pairing, #patch { border-top: 0; }
+
+h2 { margin: 0 0 12px; font: 600 22px/1.2 var(--narrow); letter-spacing: 0.01em; }
+
+p { margin: 0 0 12px; }
+.hint { color: var(--muted); font-size: 14.5px; max-width: 64ch; }
+
+.notice {
+  max-width: 68ch; margin: 16px 0 0; padding: 12px 14px;
+  background: var(--raise); border-left: 3px solid var(--amber);
+}
+.notice.bad { border-left-color: var(--bad); }
+
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.row.spread { justify-content: space-between; }
+.row p { margin: 0; }
+
+/* ---------------------------------------------------- Bedienelemente */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 40px; padding: 0 14px;
+  background: transparent; color: var(--text);
+  border: 1px solid var(--rule); border-radius: 4px;
+  font: 500 15px var(--sans); white-space: nowrap; cursor: pointer;
+}
+.btn:hover { border-color: var(--muted); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn.primary { background: var(--amber); border-color: var(--amber); color: var(--on-amber); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.quiet { min-height: 36px; padding: 0 10px; color: var(--muted); font-size: 14px; }
+.btn.quiet:hover { color: var(--text); }
+
+.text, .select, .addr-input, .num {
+  min-height: 40px;
+  background: var(--field); color: var(--text);
+  border: 1px solid var(--rule); border-radius: 4px;
+  font: 400 16px var(--sans);
+}
+.text { width: 13rem; padding: 0 10px; }
+.select {
+  padding: 0 34px 0 10px; max-width: 100%;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%2394a2b6' stroke-width='2'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 11px center;
+}
+.addr-input {
+  width: 5.6rem; min-height: 44px; padding: 0 10px;
+  font: 500 21px var(--narrow); font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+}
+.addr-input::placeholder { color: #5f6c80; font-size: 17px; letter-spacing: 0; }
+.addr-input[aria-invalid="true"] { border-color: var(--bad); }
+.num { width: 4.4rem; min-height: 32px; padding: 0 6px; margin: 0 2px; text-align: right; }
+input[type="radio"] { accent-color: var(--amber); width: 18px; height: 18px; margin: 3px 0 0; }
+
+.field-error { display: block; color: var(--bad); font-size: 13.5px; line-height: 1.3; margin: 4px 0 0; }
+.field-error:empty { display: none; }
+
+/* --------------------------------------------------------------- Patch */
+
+.section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 14px; }
+.section-head h2 { margin: 0; flex-basis: 100%; }
+.area { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 1 1 18rem; }
+.area label { flex-basis: 100%; color: var(--muted); font-size: 14.5px; }
+.area .select { flex: 1 1 10rem; min-width: 0; }
+
+.lamp-head { display: none; }
+
+.lamps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
+
+.lamp {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  grid-template-areas: "lens name blink" ". addrs addrs";
+  align-items: center;
+  gap: 8px 14px;
+  padding: 12px 0 14px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Die Linse zeigt, was die Lampe gerade ausgibt. */
+.lens {
+  grid-area: lens;
+  width: 34px; height: 34px; border-radius: 50%;
+  background: var(--c, #000);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14), 0 0 20px -3px var(--c, transparent);
+}
+/* Läuft kein Stream, ist die Linse nur Vorschau: blasser und ohne Schein. */
+body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14); }
+.lamp[data-patched="false"] .lens { opacity: 1; background: none; box-shadow: none; border: 2px dashed var(--rule); }
+
+.lamp-name { grid-area: name; font-weight: 500; overflow-wrap: anywhere; }
+.lamp[data-patched="false"] .lamp-name { color: var(--muted); }
+.lamp > .btn { grid-area: blink; }
+
+.addrs { grid-area: addrs; display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.addr { display: block; }
+.addr.dim { flex: 0 0 5.6rem; }
+.addr.rgb { flex: 0 0 9.4rem; }
+.addr-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 13.5px; }
+.addr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+/* Ende des RGB-Bereichs, gehört zur Adresse: 1.002–004 */
+.addr-span { font: 500 19px var(--narrow); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+.addr-span:empty { display: none; }
+/* Was gerade per sACN ankommt */
+.val {
+  flex-basis: 100%; min-height: 1.3em;
+  color: var(--muted); font: 500 16px/1.3 var(--narrow); font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  white-space: pre;
+}
+.addr .field-error { max-width: 15rem; }
+
+.tools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
+#auto[aria-expanded="true"] { border-color: var(--amber); }
+.auto-form {
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px;
+  width: fit-content; max-width: 100%;
+  margin-top: 10px; padding: 14px; border: 1px solid var(--rule); border-radius: 4px;
+}
+.auto-form label { display: grid; gap: 4px; color: var(--muted); font-size: 13.5px; }
+.auto-form .addr-input { min-height: 40px; }
+.auto-form .field-error { flex-basis: 100%; margin: 0; }
+
+/* -------------------------------------------------------- sACN-Eingang */
+
+.universes { list-style: none; margin: 0; padding: 0; }
+.universes li {
+  display: grid; grid-template-columns: 12px 6.4rem minmax(0, 1fr); align-items: baseline; gap: 4px 10px;
+  padding: 8px 0;
+}
+.universes .led { margin-top: 8px; }
+.universes .u-name { font: 600 19px var(--narrow); letter-spacing: 0.01em; }
+.universes .u-info { color: var(--muted); }
+.universes li[data-state="ok"] .u-info { color: var(--text); }
+.universes .u-info span { display: block; }
+.universes .u-note { color: var(--muted); font-size: 14px; }
+
+/* -------------------------------------------------------- Einstellungen */
+
+.choice { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 10px; padding: 8px 0; max-width: 66ch; }
+.choice strong { display: block; font-weight: 500; }
+.choice label span { color: var(--muted); font-size: 15px; }
+.choice label { cursor: pointer; }
+
+/* ------------------------------------------------------------- Kopplung */
+
+.steps { margin: 0; padding-left: 1.5rem; max-width: 62ch; }
+.steps li { padding: 2px 0 16px 6px; }
+.steps li::marker { color: var(--amber); font: 600 19px var(--narrow); }
+.steps label { display: block; margin-bottom: 6px; }
+.found { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.found:empty { display: none; }
+.found p { margin: 0; }
+#pair-msg { margin: 10px 0 0; min-height: 1.4em; }
+
+/* --------------------------------------------------------------- Rest */
+
+.toast {
+  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%);
+  width: max-content; max-width: calc(100vw - 32px);
+  margin: 0; padding: 10px 14px;
+  background: var(--raise); border: 1px solid var(--bad); border-radius: 4px;
+}
+
+footer { padding-top: 18px; border-top: 1px solid var(--rule); color: var(--muted); font-size: 13.5px; }
+
+/* --------------------------------------------------- Ab Tablet-Breite */
+
+@media (min-width: 760px) {
+  .top { position: sticky; top: 0; z-index: 5; }
+  .top-inner { grid-template-columns: auto 1fr auto; grid-template-areas: "title signals switch"; gap: 10px 36px; }
+  .signals li { grid-template-columns: 12px 2.6rem minmax(0, 1fr); }
+
+  /* Jede Zeile ist ein eigenes Raster. Feste Spaltenbreiten halten Kopf und Zeilen in einer Flucht. */
+  .lamp-head, .lamp {
+    grid-template-columns: 34px minmax(8rem, 1fr) 10.5rem 17.5rem 4.75rem;
+    grid-template-areas: "lens name dim rgb blink";
+    column-gap: 18px;
+  }
+  .lamp-head { display: grid; padding: 0 0 6px; color: var(--muted); font-size: 13.5px; }
+
+  /* Oben ausrichten, damit eine Fehlermeldung unter dem Feld nichts verschiebt. */
+  .lamp { padding: 9px 0; align-items: start; }
+  .lamp .lens { margin-top: 5px; }
+  .lamp .lamp-name { margin-top: 10px; }
+  .lamp > .btn { margin-top: 4px; padding: 0; }
+  .addrs { display: contents; }
+  .addr.dim { grid-area: dim; }
+  .addr.rgb { grid-area: rgb; }
+  .addr-line { flex-wrap: nowrap; }
+  .val { flex-basis: auto; margin-left: auto; text-align: right; }
+  .section-head h2 { flex-basis: auto; }
+  .area { flex: 0 1 auto; flex-wrap: nowrap; }
+  .area label { flex-basis: auto; }
+  .area .select { flex: 0 1 auto; }
+  .addr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

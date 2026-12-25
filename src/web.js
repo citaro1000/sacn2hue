@@ -1,0 +1,334 @@
+"use strict";
+// Weboberfläche: liefert die Seite aus und nimmt Änderungen entgegen.
+
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address");
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+};
+
+class ApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function createServer({ config, engine, stream, api, publicDir, version }) {
+  const clients = new Set();
+
+  function state() {
+    const d = config.data;
+    return {
+      version,
+      rev: config.rev,
+      bridge: d.bridge ? { ip: d.bridge.ip, name: d.bridge.name, id: d.bridge.id } : null,
+      areas: d.areas.map((a) => ({
+        id: a.id,
+        name: a.name,
+        channels: a.channels.map((c) => ({ id: c.id, key: c.key, name: c.name })),
+      })),
+      areaId: d.areaId,
+      patch: d.patch,
+      settings: {
+        enabled: d.settings.enabled,
+        mode: d.settings.mode,
+        releaseSeconds: d.settings.releaseSeconds,
+      },
+      status: engine.status(),
+      live: engine.live,
+    };
+  }
+
+  function requireBridge() {
+    if (!config.data.bridge) throw new ApiError(409, "no_bridge", "Es ist keine Bridge gekoppelt.");
+    return config.data.bridge;
+  }
+
+  function requireArea() {
+    const area = engine.area;
+    if (!area) throw new ApiError(409, "no_area", "Wähl zuerst einen Entertainment-Bereich.");
+    return area;
+  }
+
+  function hueFailure(err) {
+    if (err instanceof ApiError) return err;
+    if (err.code === "link_button") return new ApiError(409, err.code, err.message);
+    return new ApiError(502, err.code || "bridge", err.message);
+  }
+
+  async function loadAreas() {
+    engine.setAreas(await api.getAreas(config.data.bridge));
+  }
+
+  function readAddress(value, footprint, label) {
+    if (value === null) return null;
+    try {
+      return checkAddress(value, footprint);
+    } catch (err) {
+      throw new ApiError(400, "bad_address", `${label}: ${err.message}`);
+    }
+  }
+
+  const routes = {
+    "GET /api/state": async () => state(),
+
+    "POST /api/bridge/discover": async () => ({ bridges: await api.discover() }),
+
+    "POST /api/bridge/pair": async (body) => {
+      const ip = String(body.ip || "").trim();
+      if (!/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(ip)) {
+        throw new ApiError(400, "bad_ip", "Gib die IP-Adresse der Bridge an, zum Beispiel 192.168.0.20.");
+      }
+      let bridge;
+      try {
+        bridge = await api.pair(ip);
+      } catch (err) {
+        throw hueFailure(err);
+      }
+      await stream.stop();
+      config.data.bridge = bridge;
+      config.data.areas = [];
+      try {
+        await loadAreas();
+      } catch (_) {
+        engine.configChanged({ restart: true });
+      }
+      config.saveNow();
+      return state();
+    },
+
+    "POST /api/bridge/unpair": async () => {
+      await stream.stop();
+      config.data.bridge = null;
+      config.data.areas = [];
+      config.data.areaId = null;
+      engine.configChanged();
+      config.saveNow();
+      return state();
+    },
+
+    "POST /api/areas/refresh": async () => {
+      requireBridge();
+      try {
+        await loadAreas();
+      } catch (err) {
+        throw hueFailure(err);
+      }
+      return state();
+    },
+
+    "POST /api/area": async (body) => {
+      requireBridge();
+      if (!config.data.areas.some((a) => a.id === body.id)) {
+        throw new ApiError(400, "bad_area", "Diesen Bereich gibt es auf der Bridge nicht.");
+      }
+      config.data.areaId = body.id;
+      engine.configChanged({ restart: true });
+      return state();
+    },
+
+    "POST /api/patch": async (body) => {
+      const area = requireArea();
+      if (!area.channels.some((c) => c.key === body.key)) {
+        throw new ApiError(400, "bad_key", "Diese Lampe gehört nicht zum gewählten Bereich.");
+      }
+      const entry = { dim: null, rgb: null, ...(config.data.patch[body.key] || {}) };
+      if (body.dim !== undefined) entry.dim = readAddress(body.dim, 1, "Dimmer");
+      if (body.rgb !== undefined) entry.rgb = readAddress(body.rgb, 3, "RGB");
+      if (entry.dim || entry.rgb) config.data.patch[body.key] = entry;
+      else delete config.data.patch[body.key];
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/patch/auto": async (body) => {
+      const area = requireArea();
+      const layout = body.layout === "rgb" ? "rgb" : "dimrgb";
+      const footprint = layout === "rgb" ? 3 : 4;
+      let addr = readAddress(body.start, footprint, "Startadresse");
+      if (!addr) throw new ApiError(400, "bad_address", "Gib eine Startadresse an.");
+      for (const ch of area.channels) {
+        if (addr.u > MAX_UNIVERSE) break;
+        config.data.patch[ch.key] =
+          layout === "rgb"
+            ? { dim: null, rgb: { ...addr } }
+            : { dim: { ...addr }, rgb: { u: addr.u, a: addr.a + 1 } };
+        addr = nextAddress(addr, footprint, footprint);
+      }
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/patch/clear": async () => {
+      const area = requireArea();
+      for (const ch of area.channels) delete config.data.patch[ch.key];
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/settings": async (body) => {
+      const s = config.data.settings;
+      if (body.enabled !== undefined) s.enabled = Boolean(body.enabled);
+      if (body.mode !== undefined) {
+        if (body.mode !== "auto" && body.mode !== "always") {
+          throw new ApiError(400, "bad_mode", "Unbekannte Betriebsart.");
+        }
+        s.mode = body.mode;
+      }
+      if (body.releaseSeconds !== undefined) {
+        const n = Number(body.releaseSeconds);
+        if (!Number.isFinite(n) || n < 0 || n > 3600) {
+          throw new ApiError(400, "bad_seconds", "Die Wartezeit muss zwischen 0 und 3600 Sekunden liegen.");
+        }
+        s.releaseSeconds = Math.round(n);
+      }
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/identify": async (body) => {
+      try {
+        await engine.identify(String(body.key || ""));
+      } catch (err) {
+        throw err.code ? hueFailure(err) : new ApiError(409, "identify", err.message);
+      }
+      return { ok: true };
+    },
+  };
+
+  function readBody(req) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      req.on("data", (c) => {
+        size += c.length;
+        if (size > 65536) {
+          reject(new ApiError(413, "too_large", "Anfrage zu groß."));
+          req.destroy();
+          return;
+        }
+        chunks.push(c);
+      });
+      req.on("end", () => {
+        if (size === 0) return resolve({});
+        try {
+          const json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          resolve(json && typeof json === "object" ? json : {});
+        } catch (_) {
+          reject(new ApiError(400, "bad_json", "Anfrage nicht lesbar."));
+        }
+      });
+      req.on("error", reject);
+    });
+  }
+
+  function sendJson(res, status, data) {
+    const body = Buffer.from(JSON.stringify(data));
+    res.writeHead(status, {
+      "Content-Type": MIME[".json"],
+      "Content-Length": body.length,
+      "Cache-Control": "no-store",
+    });
+    res.end(body);
+  }
+
+  function serveFile(req, res, urlPath) {
+    const rel = urlPath === "/" ? "index.html" : decodeURIComponent(urlPath).replace(/^\/+/, "");
+    const file = path.resolve(publicDir, rel);
+    if (file !== publicDir && !file.startsWith(publicDir + path.sep)) {
+      res.writeHead(403).end();
+      return;
+    }
+    fs.readFile(file, (err, data) => {
+      if (err) {
+        res.writeHead(404, { "Content-Type": MIME[".txt"] }).end("Nicht gefunden");
+        return;
+      }
+      const type = MIME[path.extname(file)] || "application/octet-stream";
+      const cache = file.endsWith(".woff2") ? "public, max-age=31536000, immutable" : "no-cache";
+      res.writeHead(200, { "Content-Type": type, "Content-Length": data.length, "Cache-Control": cache });
+      res.end(req.method === "HEAD" ? undefined : data);
+    });
+  }
+
+  function openEvents(req, res) {
+    if (clients.size >= 30) {
+      res.writeHead(503).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-store",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+    res.write("retry: 2000\n\n");
+    clients.add(res);
+    req.on("close", () => clients.delete(res));
+  }
+
+  // Fünfmal pro Sekunde den Live-Stand an alle offenen Seiten schicken.
+  const push = setInterval(() => {
+    if (clients.size === 0) return;
+    const data = `data: ${JSON.stringify({ rev: config.rev, status: engine.status(), live: engine.live })}\n\n`;
+    for (const res of clients) res.write(data);
+  }, 200);
+  push.unref();
+
+  async function handle(req, res) {
+    const url = new URL(req.url, "http://localhost");
+    const route = routes[`${req.method} ${url.pathname}`];
+
+    if (req.method === "GET" && url.pathname === "/api/events") return openEvents(req, res);
+
+    if (route) {
+      try {
+        let body = {};
+        if (req.method === "POST") {
+          // Nur JSON annehmen. Das hält fremde Webseiten davon ab, über den
+          // Browser eines Nutzers hier etwas zu verstellen.
+          if (!/^application\/json\b/i.test(req.headers["content-type"] || "")) {
+            throw new ApiError(415, "bad_type", "Erwartet wird JSON.");
+          }
+          body = await readBody(req);
+        }
+        sendJson(res, 200, await route(body));
+      } catch (err) {
+        if (err instanceof ApiError) return sendJson(res, err.status, { error: err.code, message: err.message });
+        console.error("Fehler bei", req.method, url.pathname, err);
+        sendJson(res, 500, { error: "internal", message: "Interner Fehler. Details stehen im Protokoll des Dienstes." });
+      }
+      return;
+    }
+
+    if (url.pathname.startsWith("/api/")) {
+      return sendJson(res, 404, { error: "not_found", message: "Unbekannte Adresse." });
+    }
+    if (req.method === "GET" || req.method === "HEAD") return serveFile(req, res, url.pathname);
+    res.writeHead(405).end();
+  }
+
+  const server = http.createServer((req, res) => {
+    // Eine verunglückte Anfrage darf den Dienst nicht beenden.
+    handle(req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(400);
+      res.end();
+    });
+  });
+
+  server.on("close", () => clearInterval(push));
+  return server;
+}
+
+module.exports = { createServer };

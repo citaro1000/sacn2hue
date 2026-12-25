@@ -1,0 +1,71 @@
+#!/usr/bin/env node
+"use strict";
+// sacn2hue: empfängt sACN und steuert damit Philips-Hue-Lampen über den
+// Entertainment-Stream der Hue Bridge.
+
+const path = require("path");
+const { Config } = require("./config");
+const { SacnReceiver } = require("./sacn");
+const { HueStream } = require("./hue-stream");
+const { Engine } = require("./engine");
+const { createServer } = require("./web");
+const api = require("./hue-api");
+const { version } = require("../package.json");
+
+const PORT = Number(process.env.PORT) || 8080;
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
+const PUBLIC_DIR = path.join(__dirname, "..", "public");
+
+const config = new Config(DATA_DIR).load();
+const sacn = new SacnReceiver();
+const stream = new HueStream();
+const engine = new Engine({ config, sacn, stream, api });
+
+stream.on("state", (state, message) => {
+  console.log(`Hue-Stream: ${state}${message ? " – " + message : ""}`);
+});
+
+sacn.start();
+engine.start();
+
+const server = createServer({ config, engine, stream, api, publicDir: PUBLIC_DIR, version });
+server.on("error", (err) => {
+  if (err.code === "EADDRINUSE") console.error(`Port ${PORT} ist belegt. Setz PORT auf einen freien Port.`);
+  else if (err.code === "EACCES") console.error(`Port ${PORT} darf dieser Benutzer nicht öffnen. Nimm einen Port über 1024.`);
+  else console.error("Weboberfläche:", err.message);
+  process.exit(1);
+});
+server.listen(PORT, () => {
+  console.log(`sacn2hue ${version} läuft. Weboberfläche auf Port ${PORT}, Einstellungen in ${config.file}`);
+});
+
+// Die Lampenliste beim Start auffrischen. Klappt das nicht, weil die Bridge
+// noch hochfährt, gilt weiter der gespeicherte Stand.
+async function refreshAreas(attempt = 1) {
+  const d = config.data;
+  if (!d.bridge) return;
+  try {
+    engine.setAreas(await api.getAreas(d.bridge));
+  } catch (err) {
+    if (err.code === "unauthorized" || attempt >= 6) return;
+    setTimeout(() => refreshAreas(attempt + 1), 10000).unref();
+  }
+}
+refreshAreas();
+
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  console.log("Beende, gebe die Lampen frei …");
+  const timeout = setTimeout(() => process.exit(0), 4000);
+  try {
+    await engine.shutdown();
+    config.saveNow();
+  } finally {
+    clearTimeout(timeout);
+    process.exit(0);
+  }
+}
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

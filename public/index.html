@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>sACN → Hue</title>
+  <link rel="preload" href="fonts/barlow-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/barlow-condensed-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23121821'/%3E%3Ccircle cx='16' cy='16' r='9' fill='%23ffb65c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <h1>sACN <span aria-hidden="true">→</span><span class="sr"> zu </span> Hue</h1>
+      <button id="output" class="switch" type="button" role="switch" aria-checked="false">
+        <span class="switch-label">Ausgabe</span>
+        <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+      </button>
+      <ul class="signals" aria-live="polite">
+        <li id="sig-sacn" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">sACN</span> <span class="sig-text">Lade …</span></li>
+        <li id="sig-hue" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">Hue</span> <span class="sig-text">Lade …</span></li>
+      </ul>
+    </div>
+  </header>
+
+  <main>
+    <p id="offline" class="notice bad" hidden>Keine Verbindung zum Gerät. Die Seite versucht es weiter.</p>
+
+    <!-- Kopplung: erscheint nur, solange keine Bridge gekoppelt ist -->
+    <section id="pairing" hidden>
+      <h2>Hue Bridge koppeln</h2>
+      <ol class="steps">
+        <li>
+          <label for="bridge-ip">IP-Adresse der Bridge</label>
+          <div class="row">
+            <input id="bridge-ip" class="text" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.0.20">
+            <button id="discover" class="btn" type="button">Im Netzwerk suchen</button>
+          </div>
+          <div id="found" class="found"></div>
+        </li>
+        <li>Drück die runde Taste oben auf der Bridge.</li>
+        <li>
+          <button id="pair" class="btn primary" type="button">Koppeln</button>
+          <p id="pair-msg" class="hint" aria-live="polite"></p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="patch" hidden>
+      <div class="section-head">
+        <h2>Patch</h2>
+        <div class="area">
+          <label for="area">Entertainment-Bereich</label>
+          <select id="area" class="select"></select>
+          <button id="reload" class="btn" type="button" title="Lampenliste neu von der Bridge lesen">Neu einlesen</button>
+        </div>
+      </div>
+
+      <p id="no-area" class="notice" hidden>
+        Auf dieser Bridge gibt es noch keinen Entertainment-Bereich. Leg in der Hue-App unter
+        Einstellungen › Entertainment-Bereiche einen an, nimm die Lampen auf, die du steuern willst,
+        und tipp dann auf „Neu einlesen“.
+      </p>
+
+      <div id="patch-body" hidden>
+        <p class="hint">
+          Adressen als Universum.Kanal, zum Beispiel 1.101. Ohne Dimmer-Adresse läuft die Lampe voll,
+          ohne RGB-Adresse leuchtet sie weiß. Lampen ganz ohne Adresse steuert sacn2hue nicht an.
+        </p>
+
+        <div class="lamp-head" aria-hidden="true">
+          <span></span><span>Lampe</span><span>Dimmer</span><span>RGB</span><span></span>
+        </div>
+        <ul id="lamps" class="lamps"></ul>
+
+        <div class="tools">
+          <button id="auto" class="btn" type="button" aria-expanded="false" aria-controls="auto-form">Fortlaufend patchen</button>
+          <button id="clear" class="btn" type="button">Patch leeren</button>
+        </div>
+        <form id="auto-form" class="auto-form" hidden>
+          <label>Ab Adresse
+            <input id="auto-start" class="addr-input" type="text" inputmode="decimal" autocomplete="off" value="1.001">
+          </label>
+          <label>Kanäle je Lampe
+            <select id="auto-layout" class="select">
+              <option value="dimrgb">4: Dimmer, R, G, B</option>
+              <option value="rgb">3: R, G, B</option>
+            </select>
+          </label>
+          <button class="btn primary" type="submit">Alle Lampen patchen</button>
+          <p id="auto-msg" class="field-error" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
+
+    <section id="sacn">
+      <h2>sACN-Eingang</h2>
+      <p id="sacn-error" class="notice bad" hidden></p>
+      <ul id="universes" class="universes"></ul>
+      <p id="sacn-empty" class="hint" hidden>
+        Noch kein sACN empfangen. sacn2hue hört auf UDP-Port 5568, per Multicast und Unicast.
+      </p>
+    </section>
+
+    <section id="behaviour">
+      <h2>Wenn kein sACN anliegt</h2>
+      <div class="choice">
+        <input type="radio" name="mode" id="mode-auto" value="auto">
+        <label for="mode-auto">
+          <strong>Lampen freigeben</strong>
+          <span>
+            Der Stream beginnt mit dem ersten sACN-Paket und endet
+            <input id="release" class="num" type="number" min="0" max="3600" step="1" inputmode="numeric" aria-label="Wartezeit in Sekunden">
+            Sekunden nach Signalverlust. Danach gehören die Lampen wieder der Hue-App.
+          </span>
+        </label>
+      </div>
+      <div class="choice">
+        <input type="radio" name="mode" id="mode-always" value="always">
+        <label for="mode-always">
+          <strong>Letzten Wert halten</strong>
+          <span>Der Stream läuft dauerhaft. Solange er läuft, kann die Hue-App diese Lampen nicht schalten.</span>
+        </label>
+      </div>
+    </section>
+
+    <section id="bridge" hidden>
+      <h2>Hue Bridge</h2>
+      <div class="row spread">
+        <p id="bridge-info"></p>
+        <button id="unpair" class="btn" type="button">Bridge trennen</button>
+      </div>
+    </section>
+
+    <p id="toast" class="toast" role="status" hidden></p>
+    <footer><span id="version"></span></footer>
+  </main>
+
+  <script src="address.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
