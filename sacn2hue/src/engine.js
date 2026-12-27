@@ -1,13 +1,15 @@
 "use strict";
-// Rechnet DMX-Werte nach Patch in Lampenfarben um und entscheidet, wann der
-// Stream zur Bridge läuft.
+// Rechnet DMX-Werte nach Patch in Farben um und gibt sie aus: an Hue-Lampen
+// über den Stream der Bridge, an WLED-Strips gruppenweise per UDP.
 
 const { DEFAULTS } = require("./config");
+const { splitGroups } = require("./wled");
 
 const IDENTIFY_MS = 1800;
 const IDENTIFY_BLINK_MS = 300;
 // Anteil einer Blitzperiode, in dem die Lampe leuchtet.
 const STROBE_DUTY = 0.5;
+const DARK = Object.freeze({ dim: 0, r: 0, g: 0, b: 0 });
 
 /**
  * Rechnet 8-Bit-Dimmer und 8-Bit-RGB in die 16-Bit-Werte der Bridge um.
@@ -35,11 +37,22 @@ function hasPatch(p) {
 }
 
 class Engine {
-  constructor({ config, sacn, stream, api }) {
+  /**
+   * @param {object} [parts.wled] Ausgabe an WLED-Geräte (send(device, pixels))
+   * @param {object} [parts.wledApi] Zugriff auf WLED-Geräte (probe(ip))
+   */
+  constructor({ config, sacn, stream, api, wled = null, wledApi = null }) {
     this.config = config;
     this.sacn = sacn;
     this.stream = stream;
     this.api = api;
+    this.wled = wled;
+    this.wledApi = wledApi;
+    // Gerät -> erreichbar? Fehlt der Eintrag, wurde noch nicht nachgesehen.
+    this.wledOnline = new Map();
+    this.wledSending = false;
+    this._wledCache = new Map();
+    this._polling = false;
     this.live = {};
     this.lastSignal = -Infinity;
     this.identifying = new Map();
@@ -72,18 +85,106 @@ class Engine {
     return hasPatch(this.config.data.patch[key]);
   }
 
+  /** Anzahl gepatchter Hue-Lampen im gewählten Bereich. */
   patchedCount() {
     const area = this.area;
     return area ? area.channels.filter((ch) => this.isPatched(ch.key)).length : 0;
   }
 
+  // ---------------------------------------------------------------- WLED
+
+  get devices() {
+    return this.config.data.wled || [];
+  }
+
+  /** Gruppen eines Geräts samt Puffer für die Farbwerte. Neu berechnet nur bei Änderungen. */
+  _wledEntry(device) {
+    const signature = JSON.stringify([device.name, device.count, device.grouping, device.segments]);
+    let entry = this._wledCache.get(device.id);
+    if (!entry || entry.signature !== signature) {
+      entry = { signature, groups: splitGroups(device), pixels: new Uint8Array(device.count * 3) };
+      this._wledCache.set(device.id, entry);
+    }
+    return entry;
+  }
+
+  wledGroups(device) {
+    return this._wledEntry(device).groups;
+  }
+
+  wledPatchedCount() {
+    let n = 0;
+    for (const device of this.devices) n += this.wledGroups(device).filter((g) => this.isPatched(g.key)).length;
+    return n;
+  }
+
+  /**
+   * Alles, was sich patchen lässt, in der Reihenfolge der Oberfläche: die
+   * Hue-Lampen des gewählten Bereichs, dann je WLED-Gerät seine Gruppen.
+   * @returns {{id:string, kind:string, title:string, items:{key:string,name:string}[]}[]}
+   */
+  fixtureGroups() {
+    const out = [];
+    const area = this.area;
+    if (area) {
+      out.push({
+        id: "hue",
+        kind: "hue",
+        title: `Hue: ${area.name}`,
+        items: area.channels.map((ch) => ({ key: ch.key, name: ch.name })),
+      });
+    }
+    for (const device of this.devices) {
+      out.push({
+        id: `wled:${device.id}`,
+        kind: "wled",
+        title: `WLED: ${device.name}`,
+        items: this.wledGroups(device).map((g) => ({ key: g.key, name: g.name, leds: g.stop - g.start })),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Fragt die WLED-Geräte ab: erreichbar? Haben sich Name, LED-Anzahl oder
+   * Segmente geändert, zieht der Patch nach.
+   */
+  async pollWled() {
+    if (!this.wledApi || this._polling) return;
+    this._polling = true;
+    try {
+      await Promise.all(
+        this.devices.map(async (device) => {
+          try {
+            const info = await this.wledApi.probe(device.ip);
+            this.wledOnline.set(device.id, true);
+            const changed =
+              info.count !== device.count ||
+              info.name !== device.name ||
+              info.udpPort !== device.udpPort ||
+              JSON.stringify(info.segments) !== JSON.stringify(device.segments);
+            if (!changed) return;
+            Object.assign(device, { name: info.name, count: info.count, udpPort: info.udpPort, version: info.version, segments: info.segments });
+            if (device.grouping.mode === "segments" && !info.segments.length) device.grouping.mode = "all";
+            this.configChanged();
+          } catch (_) {
+            this.wledOnline.set(device.id, false);
+          }
+        })
+      );
+    } finally {
+      this._polling = false;
+    }
+  }
+
+  // ------------------------------------------------------------- Abläufe
+
   /** Teilt dem Empfänger mit, welche Universen der aktuelle Patch braucht. */
   syncUniverses() {
     const universes = new Set();
-    const area = this.area;
-    if (area) {
-      for (const ch of area.channels) {
-        const p = this.config.data.patch[ch.key];
+    for (const group of this.fixtureGroups()) {
+      for (const item of group.items) {
+        const p = this.config.data.patch[item.key];
         if (!p) continue;
         if (p.dim) universes.add(p.dim.u);
         if (p.rgb) universes.add(p.rgb.u);
@@ -159,52 +260,85 @@ class Engine {
       return s;
     };
 
-    const frame = [];
     const live = {};
+    /**
+     * Was ein Gerät (Hue-Lampe oder WLED-Gruppe) jetzt ausgeben soll.
+     * @returns {{dim:number,r:number,g:number,b:number,identify?:boolean}|null} null: nicht ansteuern
+     */
+    const evaluate = (key) => {
+      const p = patch[key];
+      const patched = hasPatch(p);
+      const until = this.identifying.get(key);
+      if (until !== undefined && now >= until) this.identifying.delete(key);
+      const identify = until !== undefined && now < until;
+      if (!patched && !identify) return null;
+
+      // Ohne Dimmer läuft das Gerät voll, ohne RGB leuchtet es weiß,
+      // ohne Shutter bleibt es offen.
+      let dim = 255, r = 255, g = 255, b = 255;
+      let hz = 0, open = true;
+      if (patched) {
+        if (p.dim) {
+          const d = dmx(p.dim.u);
+          dim = d ? d.data[p.dim.a - 1] : 0;
+        }
+        if (p.rgb) {
+          const d = dmx(p.rgb.u);
+          const i = p.rgb.a - 1;
+          if (d) {
+            r = d.data[i];
+            g = d.data[i + 1];
+            b = d.data[i + 2];
+          } else {
+            r = g = b = 0;
+          }
+        }
+        if (p.shutter) ({ hz, open } = shutter(p.shutter));
+        live[key] = [dim, r, g, b, Math.round(hz * 10) / 10];
+      }
+
+      if (identify) {
+        const on = Math.floor((until - now) / IDENTIFY_BLINK_MS) % 2 === 1;
+        return on ? { dim: 255, r: 255, g: 255, b: 255, identify: true } : { dim: 0, r: 0, g: 0, b: 0, identify: true };
+      }
+      if (!open) return DARK;
+      return { dim, r, g, b };
+    };
+
+    // Hue: ein Farbwert je Lampe des gewählten Bereichs
+    const frame = [];
     if (area) {
       for (const ch of area.channels) {
-        const p = patch[ch.key];
-        const patched = hasPatch(p);
-        const until = this.identifying.get(ch.key);
-        if (until !== undefined && now >= until) this.identifying.delete(ch.key);
-        const identify = until !== undefined && now < until;
-        if (!patched && !identify) continue;
+        const v = evaluate(ch.key);
+        if (!v) continue;
+        const out = mix(v.dim, v.r, v.g, v.b);
+        frame.push({ id: ch.id, r: out.r, g: out.g, b: out.b });
+      }
+    }
 
-        // Ohne Dimmer läuft die Lampe voll, ohne RGB leuchtet sie weiß,
-        // ohne Shutter bleibt sie offen.
-        let dim = 255, r = 255, g = 255, b = 255;
-        let hz = 0, open = true;
-        if (patched) {
-          if (p.dim) {
-            const d = dmx(p.dim.u);
-            dim = d ? d.data[p.dim.a - 1] : 0;
-          }
-          if (p.rgb) {
-            const d = dmx(p.rgb.u);
-            const i = p.rgb.a - 1;
-            if (d) {
-              r = d.data[i];
-              g = d.data[i + 1];
-              b = d.data[i + 2];
-            } else {
-              r = g = b = 0;
-            }
-          }
-          if (p.shutter) ({ hz, open } = shutter(p.shutter));
-          live[ch.key] = [dim, r, g, b, Math.round(hz * 10) / 10];
-        }
-
-        if (identify) {
-          const on = Math.floor((until - now) / IDENTIFY_BLINK_MS) % 2 === 1;
-          const v = on ? 65535 : 0;
-          frame.push({ id: ch.id, r: v, g: v, b: v });
-        } else if (!open) {
-          frame.push({ id: ch.id, r: 0, g: 0, b: 0 });
-        } else {
-          const out = mix(dim, r, g, b);
-          frame.push({ id: ch.id, r: out.r, g: out.g, b: out.b });
+    // WLED: jede Gruppe füllt ihren Abschnitt des Strips mit ihrer Farbe.
+    // Gruppen ohne Adresse bleiben dunkel.
+    const strips = [];
+    for (const device of this.devices) {
+      const { groups, pixels } = this._wledEntry(device);
+      let used = false, force = false;
+      pixels.fill(0);
+      for (const group of groups) {
+        const v = evaluate(group.key);
+        if (!v) continue;
+        used = true;
+        if (v.identify) force = true;
+        const r = Math.round((v.r * v.dim) / 255);
+        const g = Math.round((v.g * v.dim) / 255);
+        const b = Math.round((v.b * v.dim) / 255);
+        if (r === 0 && g === 0 && b === 0) continue;
+        for (let i = group.start * 3; i < group.stop * 3; i += 3) {
+          pixels[i] = r;
+          pixels[i + 1] = g;
+          pixels[i + 2] = b;
         }
       }
+      if (used) strips.push({ device, pixels, force });
     }
 
     // Phasen von Kanälen vergessen, die nicht mehr blitzen. Der nächste Strobe
@@ -225,6 +359,18 @@ class Engine {
     }
 
     if (frame.length) this.stream.send(frame);
+
+    // WLED braucht keinen Verbindungsaufbau: Solange Pakete kommen, zeigt der
+    // Strip sie an. Bleiben sie aus, übernimmt WLED nach zwei Sekunden wieder selbst.
+    const sendWled = this.wantWled(now);
+    this.wledSending = false;
+    if (this.wled) {
+      for (const strip of strips) {
+        if (!sendWled && !strip.force) continue;
+        this.wled.send(strip.device, strip.pixels);
+        if (sendWled) this.wledSending = true;
+      }
+    }
   }
 
   /**
@@ -244,8 +390,19 @@ class Engine {
     return d.settings.mode === "always" || this.hasSignal(now);
   }
 
-  /** Lässt eine Lampe blinken, damit man sie im Raum findet. */
+  /** Sollen WLED-Strips gerade Daten bekommen? */
+  wantWled(now = Date.now()) {
+    const s = this.config.data.settings;
+    return Boolean(s.enabled) && (s.mode === "always" || this.hasSignal(now));
+  }
+
+  /** Lässt eine Lampe oder Gruppe blinken, damit man sie im Raum findet. */
   async identify(key) {
+    if (this.devices.some((device) => this.wledGroups(device).some((g) => g.key === key))) {
+      // Für die Dauer des Blinkens gehen Daten an den Strip, auch ohne sACN.
+      this.identifying.set(key, Date.now() + IDENTIFY_MS);
+      return;
+    }
     const area = this.area;
     const ch = area && area.channels.find((c) => c.key === key);
     if (!ch) throw new Error("Diese Lampe gehört nicht zum gewählten Bereich.");
@@ -273,7 +430,30 @@ class Engine {
     else if (this.stream.state === "error") hue = { state: "error", text: this.stream.message };
     else hue = { state: "idle", text: "Wartet auf sACN, Lampen sind frei" };
 
-    return { hue, sacn: this.sacn.status(now) };
+    // WLED erscheint nur, wenn Geräte eingerichtet sind.
+    let wled = null;
+    const devices = this.devices;
+    if (devices.length) {
+      const groups = this.wledPatchedCount();
+      const offline = devices.filter((device) => this.wledOnline.get(device.id) === false);
+      const count = `${groups} ${groups === 1 ? "Gruppe" : "Gruppen"}`;
+      if (!d.settings.enabled) wled = { state: "off", text: "Ausgabe ist aus" };
+      else if (groups === 0) wled = { state: "off", text: "Noch keine Gruppe gepatcht" };
+      else if (offline.length === devices.length) {
+        wled = { state: "error", text: devices.length === 1 ? `${devices[0].name} ist nicht erreichbar` : "Kein Gerät erreichbar" };
+      } else {
+        wled = this.wantWled(now)
+          ? { state: "ok", text: `Sendet, ${count}` }
+          : { state: "idle", text: "Wartet auf sACN, Strips sind frei" };
+        if (offline.length) {
+          wled = { state: "busy", text: `${wled.text}. Nicht erreichbar: ${offline.map((x) => x.name).join(", ")}` };
+        }
+      }
+    }
+    const wledOnline = {};
+    for (const device of devices) wledOnline[device.id] = this.wledOnline.has(device.id) ? this.wledOnline.get(device.id) : null;
+
+    return { hue, wled, wledOnline, sacn: this.sacn.status(now) };
   }
 
   async shutdown() {

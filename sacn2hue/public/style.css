@@ -119,7 +119,7 @@ h1 {
 main { max-width: var(--page); margin: 0 auto; padding: 0 var(--gutter) 40px; }
 
 section { padding: 26px 0 30px; border-top: 1px solid var(--rule); }
-#pairing, #patch { border-top: 0; }
+#pairing, #project { border-top: 0; }
 
 h2 { margin: 0 0 12px; font: 600 22px/1.2 var(--narrow); letter-spacing: 0.01em; }
 
@@ -151,6 +151,8 @@ p { margin: 0 0 12px; }
 .btn.primary:hover { filter: brightness(1.08); }
 .btn.quiet { min-height: 36px; padding: 0 10px; color: var(--muted); font-size: 14px; }
 .btn.quiet:hover { color: var(--text); }
+/* Zweiter Klick nötig: der Knopf fragt nach. */
+.btn[data-armed] { border-color: var(--bad); color: var(--bad); }
 
 .text, .select, .addr-input, .num {
   min-height: 40px;
@@ -185,6 +187,16 @@ input[type="radio"] { accent-color: var(--amber); width: 18px; height: 18px; mar
 .area label { flex-basis: 100%; color: var(--muted); font-size: 14.5px; }
 .area .select { flex: 1 1 10rem; min-width: 0; }
 
+.project-bar { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 18rem; }
+.project-bar .select { flex: 1 1 100%; min-width: 0; }
+#project .auto-form { margin: 0 0 14px; }
+#project .hint { margin-bottom: 0; }
+.auto-form label.check {
+  display: flex; align-items: center; gap: 8px; min-height: 40px;
+  color: var(--text); font-size: 15px; cursor: pointer;
+}
+input[type="checkbox"] { accent-color: var(--amber); width: 18px; height: 18px; margin: 0; }
+
 .lamp-head { display: none; }
 
 .lamps { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
@@ -210,7 +222,17 @@ input[type="radio"] { accent-color: var(--amber); width: 18px; height: 18px; mar
 body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14); }
 .lamp[data-patched="false"] .lens { opacity: 1; background: none; box-shadow: none; border: 2px dashed var(--rule); }
 
+/* Überschrift über den Lampen eines Bereichs oder den Gruppen eines Strips */
+.lamp-group {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px;
+  padding: 18px 0 8px; border-bottom: 1px solid var(--rule);
+  font: 600 18px/1.2 var(--narrow); letter-spacing: 0.01em;
+}
+.lamp-group:first-child { padding-top: 12px; }
+.lamp-group span { color: var(--muted); font: 400 14px var(--sans); letter-spacing: 0; }
+
 .lamp-name { grid-area: name; font-weight: 500; overflow-wrap: anywhere; }
+.lamp-name small { display: block; color: var(--muted); font-size: 13.5px; font-weight: 400; }
 .lamp[data-patched="false"] .lamp-name { color: var(--muted); }
 .lamp > .btn { grid-area: blink; }
 
@@ -233,8 +255,10 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 }
 .addr .field-error { max-width: 15rem; }
 
-.tools { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; }
-#auto[aria-expanded="true"] { border-color: var(--amber); }
+.tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 18px; }
+.scope { display: grid; gap: 4px; color: var(--muted); font-size: 13.5px; }
+.scope .select { max-width: 16rem; }
+.btn[aria-expanded="true"] { border-color: var(--amber); }
 .auto-form {
   display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px;
   width: fit-content; max-width: 100%;
@@ -243,6 +267,22 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 .auto-form label { display: grid; gap: 4px; color: var(--muted); font-size: 13.5px; }
 .auto-form .addr-input { min-height: 40px; }
 .auto-form .field-error { flex-basis: 100%; margin: 0; }
+
+/* ---------------------------------------------------------------- WLED */
+
+.devices { list-style: none; margin: 0 0 16px; padding: 0; border-top: 1px solid var(--rule); }
+.devices:empty { display: none; }
+.device {
+  display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; align-items: start; gap: 8px 10px;
+  padding: 12px 0 14px; border-bottom: 1px solid var(--rule);
+}
+.device .led { margin-top: 7px; }
+.device-name { font-weight: 500; overflow-wrap: anywhere; }
+.device-name small { display: block; color: var(--muted); font-size: 14px; font-weight: 400; }
+.device-split { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
+.device-split .select { color: var(--text); }
+.device .field-error { grid-column: 2 / -1; margin: 0; }
+#wled .found { margin: 10px 0 0; }
 
 /* -------------------------------------------------------- sACN-Eingang */
 
@@ -306,6 +346,8 @@ footer { padding-top: 18px; border-top: 1px solid var(--rule); color: var(--mute
   .area { flex: 0 1 auto; flex-wrap: nowrap; }
   .area label { flex-basis: auto; }
   .area .select { flex: 0 1 auto; }
+  .project-bar { flex: 0 1 auto; flex-wrap: nowrap; }
+  .project-bar .select { flex: 0 1 18rem; min-width: 11rem; }
 }
 
 /* ------------------------------------------- Breit: Patch als Tabelle */

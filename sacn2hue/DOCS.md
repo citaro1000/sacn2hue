@@ -1,7 +1,8 @@
 # sacn2hue
 
-Steuert Philips-Hue-Lampen per sACN (E1.31) vom Lichtpult. Jede Lampe ist ein
-Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt.
+Steuert Philips-Hue-Lampen und WLED-Strips per sACN (E1.31) vom Lichtpult.
+Jede Lampe und jede Gruppe eines Strips ist ein Gerät mit Dimmer, RGB und
+Shutter. Alle drei Adressen patchst du getrennt.
 
 ## Einrichten
 
@@ -13,6 +14,27 @@ Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt.
 
 Gib der Bridge im Router eine feste IP-Adresse. Ändert sie sich, findet
 sacn2hue die Bridge nicht mehr und du musst neu koppeln.
+
+## Projekte
+
+Ein Projekt merkt sich den Entertainment-Bereich, den Patch und die
+Strobe-Einstellungen. So hältst du zum Beispiel verschiedene Shows oder Räume
+auseinander.
+
+- **Wechseln:** Projekt in der Auswahl wählen. Der neue Patch gilt sofort, auch
+  bei laufendem Stream.
+- **Neu:** legt ein Projekt mit leerem Patch an. Mit dem Haken „Patch
+  übernehmen“ wird es eine Kopie des aktuellen Projekts, etwa als
+  Ausgangspunkt für eine Variante.
+- **Umbenennen** und **Löschen** gelten für das gewählte Projekt. Das letzte
+  Projekt lässt sich nicht löschen.
+
+Gespeichert wird von selbst: Jede Änderung landet sofort im gewählten Projekt.
+Willst du etwas ausprobieren, ohne den Stand zu verlieren, leg vorher eine
+Kopie an.
+
+Kopplung der Bridge, der Schalter „Ausgabe“ und das Verhalten ohne sACN gelten
+für alle Projekte gemeinsam.
 
 ## Patchen
 
@@ -37,7 +59,8 @@ Dimmer für eine ganze Gruppe.
 - **Shutter nicht gepatcht:** Die Lampe blitzt nie.
 - **Nichts gepatcht:** sacn2hue steuert die Lampe nicht an.
 - **Enter** übernimmt die Eingabe und springt zur nächsten Lampe.
-- **Fortlaufend patchen** vergibt allen Lampen des Bereichs Adressen am Stück,
+- **Fortlaufend patchen** vergibt Adressen am Stück, für alles oder über
+  „Gilt für“ nur für die Hue-Lampen oder einen einzelnen Strip,
   wahlweise mit 4 Kanälen (Dimmer, R, G, B), 5 Kanälen (Dimmer, R, G, B,
   Shutter) oder 3 Kanälen (R, G, B).
 - **Blinken** lässt eine Lampe kurz aufleuchten, damit du sie im Raum findest.
@@ -63,6 +86,46 @@ So passt der Kanal zu dem Geräteprofil, das du im Pult benutzt.
 Erlaubt sind 0,2 bis 12,5 Hz. Wie schnell Hue-Lampen noch sauber blitzen, ist
 an echter Hardware nicht erprobt. Fang langsam an und stell die schnellste
 Frequenz nach dem ein, was deine Lampen mitmachen.
+
+## WLED
+
+WLED-Strips sind eine zweite Ausgabe neben den Hue-Lampen. Sie funktionieren
+auch ganz ohne Hue Bridge.
+
+**Gerät hinzufügen:** im Abschnitt „WLED“ die IP-Adresse eintragen oder im
+Netzwerk suchen lassen. sacn2hue liest Name, LED-Anzahl und Segmente vom Gerät.
+
+**Aufteilung in Gruppen:** Jede Gruppe erscheint im Patch als eigene Zeile mit
+Dimmer, RGB und Shutter und leuchtet einheitlich in ihrer Farbe.
+
+- **Ein Stück:** der ganze Strip als ein Gerät.
+- **Gleich große Gruppen:** je so viele LEDs, wie du angibst. Die letzte Gruppe
+  ist kürzer, wenn es nicht aufgeht. Höchstens 100 Gruppen je Gerät.
+- **Segmente aus WLED:** die Segmente, die du in WLED angelegt hast.
+
+Mehrere Gruppen oder Strips laufen gemeinsam, wenn du ihnen dieselben Adressen
+gibst.
+
+**Verhalten:**
+
+- Solange sACN anliegt, schickt sacn2hue die Farben an den Strip. Gruppen ohne
+  Adresse bleiben dabei dunkel.
+- Bleibt sACN aus, hört sacn2hue nach der eingestellten Wartezeit auf zu
+  senden. Etwa zwei Sekunden später zeigt WLED wieder seinen eigenen Zustand.
+  Mit „Letzten Wert halten“ sendet sacn2hue dauerhaft.
+- „Blinken“ funktioniert auch ohne sACN.
+
+**Was in WLED stimmen muss:**
+
+- Der Empfang von Echtzeit-Daten per UDP muss eingeschaltet sein. Das ist die
+  Voreinstellung von WLED (Sync-Einstellungen, „Receive UDP realtime“).
+- WLED rechnet seine eigene Helligkeit mit ein. Stell sie in WLED auf voll,
+  sonst erreicht der Dimmer nicht die ganze Helligkeit.
+- Gib dem Gerät im Router eine feste IP-Adresse.
+
+Ob ein Gerät erreichbar ist, zeigt der Punkt vor seinem Namen. An echter
+WLED-Hardware ist diese Ausgabe noch nicht erprobt, nur an einem simulierten
+Gerät.
 
 ## sACN
 

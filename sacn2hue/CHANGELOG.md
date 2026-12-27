@@ -1,5 +1,17 @@
 # Änderungen
 
+## 1.4.0
+
+- WLED als zweite Ausgabe: WLED-Geräte hinzufügen, den Strip in Gruppen teilen (ein Stück, gleich große Gruppen oder die Segmente aus WLED) und jede Gruppe wie eine Hue-Lampe patchen, mit Dimmer, RGB und Shutter.
+- WLED funktioniert auch ohne Hue Bridge.
+- „Fortlaufend patchen“ und „Patch leeren“ lassen sich auf eine Liste beschränken, zum Beispiel nur auf einen Strip.
+
+## 1.3.0
+
+- Projekte: Jedes Projekt merkt sich Entertainment-Bereich, Patch und Strobe-Einstellungen. Projekte lassen sich anlegen, als Kopie anlegen, wechseln, umbenennen und löschen.
+- Der bisherige Patch bleibt erhalten und steht nach dem Update als „Projekt 1“ bereit.
+- Rückfragen vor dem Löschen stehen jetzt direkt auf dem Knopf statt in einem Browser-Dialog.
+
 ## 1.2.0
 
 - Läuft als Home-Assistant-App: Oberfläche in der Seitenleiste, Anmeldung über Home Assistant.

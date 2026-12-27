@@ -3,8 +3,8 @@
 // Bereiche lesen, Stream an- und abmelden.
 
 const https = require("https");
-const dgram = require("dgram");
 const os = require("os");
+const { mdnsSearch } = require("./mdns");
 
 // Die Bridge weist sich mit einem eigenen Zertifikat aus, das auf ihre
 // Seriennummer statt auf ihre IP-Adresse lautet. Geprüft wird es deshalb nicht;
@@ -173,62 +173,6 @@ function identify(bridge, deviceId) {
 
 // ---------------------------------------------------------------- Bridge-Suche
 
-function mdnsQuery() {
-  const labels = ["_hue", "_tcp", "local"];
-  const parts = [Buffer.from([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0])];
-  for (const l of labels) parts.push(Buffer.from([l.length]), Buffer.from(l, "ascii"));
-  // PTR-Anfrage. Weil sie nicht von Port 5353 kommt, antworten die Geräte
-  // direkt an den Absender (RFC 6762, Abschnitt 6.7).
-  parts.push(Buffer.from([0, 0x00, 0x0c, 0x00, 0x01]));
-  return Buffer.concat(parts);
-}
-
-/** Fragt per mDNS nach Hue Bridges und sammelt die Absender der Antworten. */
-function mdnsSearch(waitMs = 1500) {
-  return new Promise((resolve) => {
-    const found = new Set();
-    const sockets = [];
-    const query = mdnsQuery();
-    const addresses = [];
-    for (const list of Object.values(os.networkInterfaces())) {
-      for (const info of list || []) if (info.family === "IPv4" && !info.internal) addresses.push(info.address);
-    }
-
-    const onMessage = (msg, rinfo) => {
-      const isResponse = msg.length > 12 && (msg[2] & 0x80) !== 0;
-      if (isResponse && msg.includes("_hue")) found.add(rinfo.address);
-    };
-
-    for (const address of addresses) {
-      const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-      sockets.push(socket);
-      socket.on("error", () => {});
-      socket.on("message", onMessage);
-      socket.bind(0, address, () => {
-        try {
-          socket.setMulticastInterface(address);
-          socket.setMulticastTTL(255);
-          socket.send(query, 5353, "224.0.0.251");
-          setTimeout(() => {
-            try {
-              socket.send(query, 5353, "224.0.0.251");
-            } catch (_) {}
-          }, 400);
-        } catch (_) {}
-      });
-    }
-
-    setTimeout(() => {
-      for (const s of sockets) {
-        try {
-          s.close();
-        } catch (_) {}
-      }
-      resolve([...found]);
-    }, waitMs);
-  });
-}
-
 /** Fragt den Hue-Suchdienst im Internet. Braucht eine Internetverbindung. */
 function cloudSearch() {
   return new Promise((resolve) => {
@@ -251,7 +195,7 @@ function cloudSearch() {
 
 /** Sucht Bridges im lokalen Netz und fragt Namen und Kennung ab. */
 async function discover() {
-  const [local, cloud] = await Promise.all([mdnsSearch(), cloudSearch()]);
+  const [local, cloud] = await Promise.all([mdnsSearch("_hue"), cloudSearch()]);
   const candidates = [...new Set([...local, ...cloud])];
   const results = await Promise.all(candidates.map((ip) => probe(ip).catch(() => null)));
   const byId = new Map();

@@ -21,6 +21,11 @@
   ];
 
   let S = null; // letzter vollständiger Stand vom Gerät
+  let projectsShown = ""; // Liste, die gerade in der Projektauswahl steht
+  let scopeShown = ""; // Liste, die gerade in „Gilt für“ steht
+  let devicesShown = ""; // WLED-Geräte, die gerade aufgelistet sind
+  let deviceLeds = new Map(); // WLED-Gerät -> Anzeige „erreichbar“
+  let projectMode = null; // offenes Formular: "new", "rename" oder keines
   let rows = new Map(); // Lampenschlüssel -> Elemente der Zeile
   let rowsFor = "";
   let universesHtml = "";
@@ -139,10 +144,34 @@
     out.setAttribute("aria-checked", String(S.settings.enabled));
     out.querySelector(".switch-label").textContent = S.settings.enabled ? "Ausgabe an" : "Ausgabe aus";
 
+    // Projekt und Patch gibt es, sobald etwas zum Patchen da sein kann:
+    // eine gekoppelte Bridge oder ein WLED-Gerät.
+    const usable = paired || S.wled.length > 0;
     $("pairing").hidden = paired;
-    $("patch").hidden = !paired;
+    $("project").hidden = !usable;
+    $("patch").hidden = !usable;
+    $("area-bar").hidden = !paired;
     $("bridge").hidden = !paired;
     if (paired) $("bridge-info").textContent = `${S.bridge.name}, ${S.bridge.ip}`;
+
+    // Projektauswahl. Nur neu aufbauen, wenn sich die Liste geändert hat,
+    // sonst klappt eine gerade geöffnete Auswahl wieder zu.
+    const projectSelect = $("project-select");
+    const signature = S.projects.map((p) => p.id + "=" + p.name).join("|");
+    if (signature !== projectsShown) {
+      projectsShown = signature;
+      projectSelect.replaceChildren(
+        ...S.projects.map((p) => {
+          const o = el("option");
+          o.value = p.id;
+          o.textContent = p.name;
+          return o;
+        })
+      );
+    }
+    projectSelect.value = S.projectId;
+    $("project-delete").disabled = S.projects.length < 2;
+    $("project-delete").title = S.projects.length < 2 ? "Das letzte Projekt lässt sich nicht löschen." : "";
 
     // Bereichsauswahl
     const select = $("area");
@@ -157,9 +186,11 @@
     select.value = S.areaId || "";
     select.disabled = S.areas.length === 0;
     $("no-area").hidden = !paired || S.areas.length > 0;
-    $("patch-body").hidden = !area;
+    $("patch-body").hidden = !S.fixtures.some((g) => g.items.length > 0);
 
-    renderRows(area);
+    renderRows(S.fixtures);
+    renderScope();
+    renderDevices();
 
     // Verhalten ohne Signal
     $("mode-auto").checked = S.settings.mode === "auto";
@@ -175,17 +206,27 @@
     renderLive();
   }
 
-  function renderRows(area) {
+  /** Baut die Patch-Liste: je Bereich oder Strip eine Überschrift, darunter die Zeilen. */
+  function renderRows(groups) {
     const list = $("lamps");
-    const signature = area ? area.id + "|" + area.channels.map((c) => c.key + "=" + c.name).join("|") : "";
+    const signature = groups
+      .map((g) => g.id + ":" + g.title + "|" + g.items.map((i) => i.key + "=" + i.name + "/" + (i.leds || "")).join("|"))
+      .join("||");
     if (signature !== rowsFor) {
       rowsFor = signature;
       rows = new Map();
       list.replaceChildren();
-      if (area) {
-        for (const ch of area.channels) {
-          const row = buildRow(ch);
-          rows.set(ch.key, row);
+      for (const group of groups) {
+        const head = el("li", "lamp-group");
+        head.textContent = group.title;
+        const count = el("span");
+        const n = group.items.length;
+        count.textContent = group.kind === "wled" ? `${n} ${n === 1 ? "Gruppe" : "Gruppen"}` : `${n} ${n === 1 ? "Lampe" : "Lampen"}`;
+        head.append(count);
+        list.append(head);
+        for (const item of group.items) {
+          const row = buildRow(item);
+          rows.set(item.key, row);
           list.append(row.li);
         }
       }
@@ -201,6 +242,116 @@
     }
   }
 
+  /** Auswahl, worauf sich „Fortlaufend patchen“ und „Patch leeren“ beziehen. */
+  function renderScope() {
+    const groups = S.fixtures.filter((g) => g.items.length > 0);
+    const signature = groups.map((g) => g.id + "=" + g.title).join("|");
+    const select = $("scope");
+    if (signature !== scopeShown) {
+      scopeShown = signature;
+      const keep = select.value;
+      const options = [["all", "Alles"], ...groups.map((g) => [g.id, g.title])];
+      select.replaceChildren(
+        ...options.map(([value, text]) => {
+          const o = el("option");
+          o.value = value;
+          o.textContent = text;
+          return o;
+        })
+      );
+      select.value = options.some(([value]) => value === keep) ? keep : "all";
+    }
+    // Bei nur einer Liste gibt es nichts auszuwählen.
+    $("scope-wrap").hidden = groups.length < 2;
+    if (groups.length < 2) select.value = "all";
+  }
+
+  /** Liste der WLED-Geräte mit ihrer Aufteilung in Gruppen. */
+  function renderDevices() {
+    const signature = JSON.stringify(S.wled);
+    if (signature === devicesShown) return;
+    // Nicht neu aufbauen, während jemand in der Liste tippt.
+    if ($("wled-list").contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    devicesShown = signature;
+    deviceLeds = new Map();
+    $("wled-list").replaceChildren(...S.wled.map(buildDevice));
+  }
+
+  function buildDevice(device) {
+    const li = el("li", "device");
+    const led = el("span", "led");
+    led.setAttribute("aria-hidden", "true");
+    deviceLeds.set(device.id, led);
+
+    const name = el("span", "device-name");
+    name.textContent = device.name;
+    const sub = el("small");
+    sub.textContent = `${device.ip}, ${device.count} LEDs`;
+    name.append(sub);
+
+    const remove = el("button", "btn quiet");
+    remove.type = "button";
+    remove.textContent = "Entfernen";
+    remove.setAttribute("aria-label", `${device.name} entfernen`);
+    twoStep(remove, "Wirklich entfernen?", () => change("/api/wled/remove", { id: device.id }, remove));
+
+    const split = el("div", "device-split");
+    const mode = el("select", "select");
+    mode.setAttribute("aria-label", `Aufteilung von ${device.name}`);
+    const modes = [["all", "Ein Stück"], ["size", "Gleich große Gruppen"]];
+    if (device.segments > 0 || device.grouping.mode === "segments") modes.push(["segments", `Segmente aus WLED (${device.segments})`]);
+    for (const [value, text] of modes) {
+      const o = el("option");
+      o.value = value;
+      o.textContent = text;
+      mode.append(o);
+    }
+    mode.value = device.grouping.mode;
+
+    const size = el("input", "num");
+    size.type = "number";
+    size.min = "1";
+    size.max = String(device.count);
+    size.step = "1";
+    size.inputMode = "numeric";
+    size.value = device.grouping.size;
+    size.setAttribute("aria-label", `LEDs je Gruppe bei ${device.name}`);
+    size.addEventListener("focus", () => size.select());
+    const sizeWrap = el("span");
+    sizeWrap.append("je ", size, " LEDs");
+    sizeWrap.hidden = device.grouping.mode !== "size";
+
+    const result = el("span");
+    result.textContent = `ergibt ${device.groups} ${device.groups === 1 ? "Gruppe" : "Gruppen"}`;
+    const error = el("span", "field-error");
+    error.setAttribute("aria-live", "polite");
+
+    const save = async () => {
+      error.textContent = "";
+      try {
+        apply(await call("/api/wled/update", { id: device.id, grouping: { mode: mode.value, size: Number(size.value) } }));
+      } catch (err) {
+        // Abgelehnt: Meldung zeigen und wieder anzeigen, was gilt.
+        error.textContent = err.message;
+        mode.value = device.grouping.mode;
+        size.value = device.grouping.size;
+        sizeWrap.hidden = device.grouping.mode !== "size";
+      }
+    };
+    mode.addEventListener("change", () => {
+      sizeWrap.hidden = mode.value !== "size";
+      save();
+    });
+    size.addEventListener("change", () => {
+      size.blur(); // gibt die Liste zum Neuaufbau frei
+      save();
+    });
+
+    split.append(mode, sizeWrap, result);
+    li.append(led, name, remove, split, error);
+    return li;
+  }
+
   function setField(field, addr, placeholder) {
     field.input.placeholder = placeholder;
     // Nicht überschreiben, was gerade getippt wird oder noch falsch im Feld steht.
@@ -214,6 +365,11 @@
     lens.setAttribute("aria-hidden", "true");
     const name = el("span", "lamp-name");
     name.textContent = ch.name;
+    if (ch.leds) {
+      const leds = el("small");
+      leds.textContent = `${ch.leds} ${ch.leds === 1 ? "LED" : "LEDs"}`;
+      name.append(leds);
+    }
     const addrs = el("div", "addrs");
     const dim = buildField(ch, "dim", "Dimmer", 1);
     const rgb = buildField(ch, "rgb", "RGB", 3);
@@ -322,6 +478,14 @@
     }
     setSignal($("sig-sacn"), state, text);
     setSignal($("sig-hue"), hue.state, hue.text);
+    const wled = S.status.wled;
+    $("sig-wled").hidden = !wled;
+    if (wled) setSignal($("sig-wled"), wled.state, wled.text);
+    for (const [id, led] of deviceLeds) {
+      const online = (S.status.wledOnline || {})[id];
+      led.parentElement.dataset.state = online === true ? "ok" : online === false ? "error" : "off";
+      led.title = online === true ? "erreichbar" : online === false ? "nicht erreichbar" : "";
+    }
     document.body.dataset.hue = hue.state;
 
     // Lampenzeilen
@@ -393,17 +557,40 @@
     }
     msg.textContent = "";
     try {
-      apply(await call("/api/patch/auto", { start, layout }));
+      apply(await call("/api/patch/auto", { start, layout, scope: $("scope").value }));
       toggleAuto(false);
     } catch (err) {
       msg.textContent = err.message;
     }
   });
 
-  $("clear").addEventListener("click", () => {
-    const area = currentArea();
-    if (area && confirm(`Alle Adressen im Bereich „${area.name}“ löschen?`)) change("/api/patch/clear", {}, $("clear"));
-  });
+  /**
+   * Knopf mit Rückfrage: Der erste Klick fragt nach, der zweite führt aus.
+   * Kommt ohne Browser-Dialog aus, denn die erscheinen in eingebetteten
+   * Ansichten wie der Home-Assistant-App nicht überall.
+   */
+  function twoStep(button, question, action) {
+    const label = button.textContent;
+    let timer = null;
+    const reset = () => {
+      clearTimeout(timer);
+      delete button.dataset.armed;
+      button.textContent = label;
+    };
+    button.addEventListener("click", () => {
+      if (button.dataset.armed) {
+        reset();
+        action();
+        return;
+      }
+      button.dataset.armed = "1";
+      button.textContent = question;
+      timer = setTimeout(reset, 4000);
+    });
+    button.addEventListener("blur", reset);
+  }
+
+  twoStep($("clear"), "Wirklich leeren?", () => change("/api/patch/clear", { scope: $("scope").value }, $("clear")));
 
   for (const id of ["mode-auto", "mode-always"]) {
     $(id).addEventListener("change", (e) => change("/api/settings", { mode: e.target.value }));
@@ -428,8 +615,115 @@
     });
   }
 
-  $("unpair").addEventListener("click", () => {
-    if (confirm("Bridge trennen? Der Patch bleibt gespeichert.")) change("/api/bridge/unpair", {}, $("unpair"));
+  twoStep($("unpair"), "Wirklich trennen?", () => change("/api/bridge/unpair", {}, $("unpair")));
+
+  // ------------------------------------------------------------------ WLED
+
+  async function addDevice(ip) {
+    const msg = $("wled-msg");
+    msg.textContent = "";
+    if (!ip) {
+      msg.textContent = "Trag zuerst die IP-Adresse des WLED-Geräts ein.";
+      $("wled-ip").focus();
+      return;
+    }
+    $("wled-add").disabled = true;
+    try {
+      apply(await call("/api/wled/add", { ip }));
+      $("wled-ip").value = "";
+      $("wled-found").replaceChildren();
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    $("wled-add").disabled = false;
+  }
+
+  $("wled-add").addEventListener("click", () => addDevice($("wled-ip").value.trim()));
+  $("wled-ip").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") addDevice($("wled-ip").value.trim());
+  });
+
+  $("wled-discover").addEventListener("click", async () => {
+    const button = $("wled-discover");
+    const found = $("wled-found");
+    button.disabled = true;
+    button.textContent = "Suche …";
+    $("wled-msg").textContent = "";
+    try {
+      const { devices } = await call("/api/wled/discover", {});
+      found.replaceChildren();
+      if (devices.length === 0) {
+        const p = el("p", "hint");
+        p.textContent = "Kein weiteres WLED-Gerät gefunden. Trag die IP-Adresse von Hand ein.";
+        found.append(p);
+      }
+      for (const d of devices) {
+        const pick = el("button", "btn");
+        pick.type = "button";
+        pick.textContent = `${d.name}, ${d.ip}, ${d.count} LEDs`;
+        pick.addEventListener("click", () => addDevice(d.ip));
+        found.append(pick);
+      }
+    } catch (err) {
+      $("wled-msg").textContent = err.message;
+    }
+    button.disabled = false;
+    button.textContent = "Im Netzwerk suchen";
+  });
+
+  // -------------------------------------------------------------- Projekte
+
+  function closeProjectForm() {
+    projectMode = null;
+    $("project-msg").textContent = "";
+    $("project-form").hidden = true;
+    $("project-new").setAttribute("aria-expanded", "false");
+    $("project-rename").setAttribute("aria-expanded", "false");
+  }
+
+  function openProjectForm(mode) {
+    if (projectMode === mode) return closeProjectForm();
+    const current = S.projects.find((p) => p.id === S.projectId);
+    projectMode = mode;
+    $("project-form").hidden = false;
+    $("project-new").setAttribute("aria-expanded", String(mode === "new"));
+    $("project-rename").setAttribute("aria-expanded", String(mode === "rename"));
+    $("project-copy-row").hidden = mode !== "new";
+    $("project-copy").checked = false;
+    $("project-copy-text").textContent = `Patch aus „${current.name}“ übernehmen`;
+    $("project-submit").textContent = mode === "new" ? "Projekt anlegen" : "Umbenennen";
+    $("project-name").value = mode === "rename" ? current.name : "";
+    $("project-msg").textContent = "";
+    $("project-name").focus();
+    $("project-name").select(); // beim Umbenennen ersetzt Tippen den alten Namen
+  }
+
+  $("project-new").addEventListener("click", () => openProjectForm("new"));
+  $("project-rename").addEventListener("click", () => openProjectForm("rename"));
+
+  $("project-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("project-name").value;
+    try {
+      apply(
+        projectMode === "new"
+          ? await call("/api/project/create", { name, copy: $("project-copy").checked })
+          : await call("/api/project/rename", { id: S.projectId, name })
+      );
+      closeProjectForm();
+    } catch (err) {
+      $("project-msg").textContent = err.message;
+    }
+  });
+
+  $("project-select").addEventListener("change", (e) => {
+    closeProjectForm();
+    change("/api/project/select", { id: e.target.value });
+  });
+
+  twoStep($("project-delete"), "Wirklich löschen?", () => {
+    closeProjectForm();
+    change("/api/project/delete", { id: S.projectId }, $("project-delete"));
   });
 
   // -------------------------------------------------------------- Kopplung

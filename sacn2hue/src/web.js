@@ -5,6 +5,8 @@ const http = require("http");
 const fs = require("fs");
 const path = require("path");
 const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address");
+const { ProjectError } = require("./config");
+const { WledError, newDevice, checkGrouping } = require("./wled");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -39,7 +41,7 @@ class ApiError extends Error {
  *   Anfragen von ihnen an. Als Home-Assistant-App ist das die Adresse des
  *   Ingress, damit die Oberfläche nur über Home Assistant erreichbar ist.
  */
-function createServer({ config, engine, stream, api, publicDir, version, allowFrom = [] }) {
+function createServer({ config, engine, stream, api, wledApi = null, publicDir, version, allowFrom = [] }) {
   const clients = new Set();
   const refused = new Map(); // Absender -> Zeitpunkt der letzten Protokollzeile
 
@@ -54,6 +56,19 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
         name: a.name,
         channels: a.channels.map((c) => ({ id: c.id, key: c.key, name: c.name })),
       })),
+      // Alles, was sich patchen lässt: Hue-Lampen und WLED-Gruppen, gruppiert wie in der Liste
+      fixtures: engine.fixtureGroups(),
+      wled: d.wled.map((w) => ({
+        id: w.id,
+        ip: w.ip,
+        name: w.name,
+        count: w.count,
+        grouping: w.grouping,
+        segments: w.segments.length,
+        groups: engine.wledGroups(w).length,
+      })),
+      projects: d.projects.map((p) => ({ id: p.id, name: p.name })),
+      projectId: d.projectId,
       areaId: d.areaId,
       patch: d.patch,
       settings: {
@@ -72,10 +87,29 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
     return config.data.bridge;
   }
 
-  function requireArea() {
-    const area = engine.area;
-    if (!area) throw new ApiError(409, "no_area", "Wähl zuerst einen Entertainment-Bereich.");
-    return area;
+  /**
+   * Die Geräte, auf die sich eine Sammelaktion bezieht.
+   * @param {string} [scope] "all" oder die Kennung einer Gruppe aus fixtureGroups()
+   */
+  function fixturesIn(scope) {
+    const groups = engine.fixtureGroups();
+    const chosen = !scope || scope === "all" ? groups : groups.filter((g) => g.id === scope);
+    const items = chosen.flatMap((g) => g.items);
+    if (!items.length) {
+      throw new ApiError(409, "nothing_to_patch", "Hier gibt es noch nichts zu patchen. Koppel eine Bridge oder füg ein WLED-Gerät hinzu.");
+    }
+    return items;
+  }
+
+  function wledFailure(err) {
+    if (err instanceof WledError) return new ApiError(err.code === "unreachable" || err.code === "not_wled" ? 502 : 409, err.code, err.message);
+    return err;
+  }
+
+  function findWled(id) {
+    const device = config.data.wled.find((w) => w.id === id);
+    if (!device) throw new ApiError(404, "no_device", "Dieses WLED-Gerät gibt es nicht mehr.");
+    return device;
   }
 
   function hueFailure(err) {
@@ -86,6 +120,27 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
 
   async function loadAreas() {
     engine.setAreas(await api.getAreas(config.data.bridge));
+  }
+
+  /**
+   * Führt eine Änderung an den Projekten aus. Danach gilt der Arbeitsstand des
+   * gewählten Projekts; wechselt dabei der Bereich, baut sich der Stream neu auf.
+   */
+  function projectChange(action) {
+    const d = config.data;
+    const before = d.areaId;
+    try {
+      action();
+    } catch (err) {
+      if (err instanceof ProjectError) {
+        throw new ApiError(err.code === "no_project" ? 404 : 409, err.code, err.message);
+      }
+      throw err;
+    }
+    // Ein Projekt kann auf einen Bereich zeigen, den es auf der Bridge nicht mehr gibt.
+    if (d.areas.length && !d.areas.some((a) => a.id === d.areaId)) d.areaId = d.areas[0].id;
+    engine.configChanged({ restart: d.areaId !== before });
+    return state();
   }
 
   function readAddress(value, footprint, label) {
@@ -158,10 +213,18 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
       return state();
     },
 
+    "POST /api/project/select": async (body) => projectChange(() => config.selectProject(String(body.id))),
+
+    "POST /api/project/create": async (body) =>
+      projectChange(() => config.createProject(body.name, Boolean(body.copy))),
+
+    "POST /api/project/rename": async (body) => projectChange(() => config.renameProject(String(body.id), body.name)),
+
+    "POST /api/project/delete": async (body) => projectChange(() => config.deleteProject(String(body.id))),
+
     "POST /api/patch": async (body) => {
-      const area = requireArea();
-      if (!area.channels.some((c) => c.key === body.key)) {
-        throw new ApiError(400, "bad_key", "Diese Lampe gehört nicht zum gewählten Bereich.");
+      if (!fixturesIn("all").some((item) => item.key === body.key)) {
+        throw new ApiError(400, "bad_key", "Diese Lampe oder Gruppe gibt es hier nicht.");
       }
       const entry = { dim: null, rgb: null, shutter: null, ...(config.data.patch[body.key] || {}) };
       if (body.dim !== undefined) entry.dim = readAddress(body.dim, 1, "Dimmer");
@@ -174,7 +237,7 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
     },
 
     "POST /api/patch/auto": async (body) => {
-      const area = requireArea();
+      const items = fixturesIn(body.scope);
       if (!Object.prototype.hasOwnProperty.call(AUTO_LAYOUTS, body.layout)) {
         throw new ApiError(400, "bad_layout", "Unbekannte Kanalbelegung.");
       }
@@ -182,18 +245,71 @@ function createServer({ config, engine, stream, api, publicDir, version, allowFr
       const footprint = layout.size;
       let addr = readAddress(body.start, footprint, "Startadresse");
       if (!addr) throw new ApiError(400, "bad_address", "Gib eine Startadresse an.");
-      for (const ch of area.channels) {
+      for (const item of items) {
         if (addr.u > MAX_UNIVERSE) break;
-        config.data.patch[ch.key] = layout.make(addr.u, addr.a);
+        config.data.patch[item.key] = layout.make(addr.u, addr.a);
         addr = nextAddress(addr, footprint, footprint);
       }
       engine.configChanged();
       return state();
     },
 
-    "POST /api/patch/clear": async () => {
-      const area = requireArea();
-      for (const ch of area.channels) delete config.data.patch[ch.key];
+    "POST /api/patch/clear": async (body) => {
+      for (const item of fixturesIn(body.scope)) delete config.data.patch[item.key];
+      engine.configChanged();
+      return state();
+    },
+
+    // ------------------------------------------------------------- WLED
+
+    "POST /api/wled/discover": async () => {
+      const known = new Set(config.data.wled.map((w) => w.ip));
+      return { devices: (await wledApi.discover()).filter((d) => !known.has(d.ip)) };
+    },
+
+    "POST /api/wled/add": async (body) => {
+      const ip = String(body.ip || "").trim();
+      if (!/^[A-Za-z0-9.-]{1,253}(:\d{1,5})?$/.test(ip)) {
+        throw new ApiError(400, "bad_ip", "Gib die IP-Adresse des WLED-Geräts an, zum Beispiel 192.168.0.60.");
+      }
+      if (config.data.wled.some((w) => w.ip === ip)) {
+        throw new ApiError(409, "known_device", "Dieses Gerät ist schon eingerichtet.");
+      }
+      if (config.data.wled.length >= 32) throw new ApiError(409, "too_many", "Mehr als 32 WLED-Geräte gehen nicht.");
+      let info;
+      try {
+        info = await wledApi.probe(ip);
+      } catch (err) {
+        throw wledFailure(err);
+      }
+      const device = newDevice(info);
+      config.data.wled.push(device);
+      engine.wledOnline.set(device.id, true);
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/wled/update": async (body) => {
+      const device = findWled(String(body.id));
+      try {
+        // Für die Aufteilung nach Segmenten den aktuellen Stand vom Gerät holen.
+        if (body.grouping && body.grouping.mode === "segments") {
+          const info = await wledApi.probe(device.ip);
+          Object.assign(device, { name: info.name, count: info.count, udpPort: info.udpPort, version: info.version, segments: info.segments });
+          engine.wledOnline.set(device.id, true);
+        }
+        device.grouping = checkGrouping(device, body.grouping);
+      } catch (err) {
+        throw wledFailure(err);
+      }
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/wled/remove": async (body) => {
+      const device = findWled(String(body.id));
+      config.data.wled.splice(config.data.wled.indexOf(device), 1);
+      engine.wledOnline.delete(device.id);
       engine.configChanged();
       return state();
     },

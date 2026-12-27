@@ -1,8 +1,9 @@
 # sacn2hue
 
-Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen. Jede Lampe ist ein
-Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt in
-der Weboberfläche. Über den Shutter-Kanal können die Lampen stroben.
+Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen und WLED-Strips.
+Jede Lampe und jede Gruppe eines Strips ist ein Gerät mit Dimmer, RGB und
+Shutter. Alle drei Adressen patchst du getrennt in der Weboberfläche. Über den
+Shutter-Kanal können die Geräte stroben.
 
 Läuft als App in Home Assistant (früher: Add-on) oder als Dienst auf einem
 Raspberry Pi 3B oder 4B, außerdem auf jedem Rechner mit Node.js ab Version 18.
@@ -11,7 +12,8 @@ Die Bedienung beschreibt die [Anleitung](sacn2hue/DOCS.md).
 
 > **Stand der Erprobung:** Der komplette Weg (sACN-Empfang, Patch, Kopplung,
 > verschlüsselter Stream) ist gegen eine simulierte Bridge getestet. An einer
-> echten Hue Bridge lief das Programm noch nicht. Auch der Bau der App in
+> echten Hue Bridge lief das Programm noch nicht, die WLED-Ausgabe nur an einem
+> simulierten Gerät. Auch der Bau der App in
 > Home Assistant ist noch nicht erprobt; der Betrieb hinter dem Ingress ist nur
 > nachgestellt. Rechne beim ersten Aufbau mit Nacharbeit.
 
@@ -90,8 +92,9 @@ Ist Port 80 schon belegt: `sudo PORT=8080 ./install.sh`.
 
 ## Ohne Bridge ausprobieren
 
-Im Ordner `sacn2hue/tools` liegen eine simulierte Bridge und ein
-sACN-Testsender. Die simulierte Bridge braucht das Programm `openssl`. Die
+Im Ordner `sacn2hue/tools` liegen eine simulierte Bridge, ein simuliertes
+WLED-Gerät (`node tools/mock-wled.js`, Adresse für die Oberfläche
+`127.0.0.1:8081`) und ein sACN-Testsender. Die simulierte Bridge braucht das Programm `openssl`. Die
 Befehle laufen im Unterordner `sacn2hue`, einmalig vorher `npm install`.
 
 ```bash
@@ -143,10 +146,12 @@ src/sacn.js         sACN-Empfänger
 src/engine.js       Patch: DMX-Werte zu Lampenfarben, Start und Stopp des Streams
 src/hue-api.js      Bridge suchen, koppeln, Bereiche lesen
 src/hue-stream.js   Verschlüsselter Entertainment-Stream (DTLS)
+src/wled.js         WLED-Geräte lesen, in Gruppen teilen, per UDP ansteuern
+src/mdns.js         Gerätesuche im Netz
 src/web.js          Weboberfläche und ihre Schnittstelle
 src/config.js       Einstellungen speichern
 public/             Die Oberfläche selbst (HTML, CSS, JavaScript, Schrift)
-tools/              Simulierte Bridge und Testsender
+tools/              Simulierte Bridge, simuliertes WLED-Gerät und Testsender
 test/               Automatische Tests
 
 config.yaml         Beschreibung der App für Home Assistant

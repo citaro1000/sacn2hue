@@ -21,6 +21,7 @@
       <ul class="signals" aria-live="polite">
         <li id="sig-sacn" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">sACN</span> <span class="sig-text">Lade …</span></li>
         <li id="sig-hue" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">Hue</span> <span class="sig-text">Lade …</span></li>
+        <li id="sig-wled" data-state="off" hidden><span class="led" aria-hidden="true"></span><span class="sig-name">WLED</span> <span class="sig-text"></span></li>
       </ul>
     </div>
   </header>
@@ -48,10 +49,37 @@
       </ol>
     </section>
 
+    <section id="project" hidden>
+      <div class="section-head">
+        <h2>Projekt</h2>
+        <div class="project-bar">
+          <select id="project-select" class="select" aria-label="Projekt wählen"></select>
+          <button id="project-new" class="btn" type="button" aria-expanded="false" aria-controls="project-form">Neu</button>
+          <button id="project-rename" class="btn" type="button" aria-expanded="false" aria-controls="project-form">Umbenennen</button>
+          <button id="project-delete" class="btn" type="button">Löschen</button>
+        </div>
+      </div>
+      <form id="project-form" class="auto-form" hidden>
+        <label>Name
+          <input id="project-name" class="text" type="text" maxlength="60" autocomplete="off">
+        </label>
+        <label id="project-copy-row" class="check">
+          <input id="project-copy" type="checkbox">
+          <span id="project-copy-text"></span>
+        </label>
+        <button id="project-submit" class="btn primary" type="submit">Projekt anlegen</button>
+        <p id="project-msg" class="field-error" aria-live="polite"></p>
+      </form>
+      <p class="hint">
+        Ein Projekt merkt sich Entertainment-Bereich, Patch und Strobe-Einstellungen.
+        Jede Änderung landet sofort im gewählten Projekt.
+      </p>
+    </section>
+
     <section id="patch" hidden>
       <div class="section-head">
         <h2>Patch</h2>
-        <div class="area">
+        <div id="area-bar" class="area">
           <label for="area">Entertainment-Bereich</label>
           <select id="area" class="select"></select>
           <button id="reload" class="btn" type="button" title="Lampenliste neu von der Bridge lesen">Neu einlesen</button>
@@ -67,8 +95,8 @@
       <div id="patch-body" hidden>
         <p class="hint">
           Adressen als Universum.Kanal, zum Beispiel 1.101. Ohne Dimmer-Adresse läuft die Lampe voll,
-          ohne RGB-Adresse leuchtet sie weiß, ohne Shutter-Adresse blitzt sie nie. Lampen ganz ohne
-          Adresse steuert sacn2hue nicht an.
+          ohne RGB-Adresse leuchtet sie weiß, ohne Shutter-Adresse blitzt sie nie. Hue-Lampen ganz
+          ohne Adresse steuert sacn2hue nicht an, WLED-Gruppen ohne Adresse bleiben dunkel.
         </p>
 
         <div class="lamp-head" aria-hidden="true">
@@ -77,6 +105,9 @@
         <ul id="lamps" class="lamps"></ul>
 
         <div class="tools">
+          <label id="scope-wrap" class="scope">Gilt für
+            <select id="scope" class="select"></select>
+          </label>
           <button id="auto" class="btn" type="button" aria-expanded="false" aria-controls="auto-form">Fortlaufend patchen</button>
           <button id="clear" class="btn" type="button">Patch leeren</button>
         </div>
@@ -84,14 +115,14 @@
           <label>Ab Adresse
             <input id="auto-start" class="addr-input" type="text" inputmode="decimal" autocomplete="off" value="1.001">
           </label>
-          <label>Kanäle je Lampe
+          <label>Kanäle je Gerät
             <select id="auto-layout" class="select">
               <option value="dimrgb">4: Dimmer, R, G, B</option>
               <option value="dimrgbshutter">5: Dimmer, R, G, B, Shutter</option>
               <option value="rgb">3: R, G, B</option>
             </select>
           </label>
-          <button class="btn primary" type="submit">Alle Lampen patchen</button>
+          <button class="btn primary" type="submit">Der Reihe nach patchen</button>
           <p id="auto-msg" class="field-error" aria-live="polite"></p>
         </form>
       </div>
@@ -125,6 +156,22 @@
         Hue-Lampen reagieren träger als Scheinwerfer. Wie schnell deine noch sauber blitzen, zeigt nur
         der Versuch. Stell die schnellste Frequenz danach ein.
       </p>
+    </section>
+
+    <section id="wled">
+      <h2>WLED</h2>
+      <p class="hint">
+        WLED-Strips laufen neben den Hue-Lampen. Jeder Strip wird in Gruppen geteilt, und jede
+        Gruppe patchst du oben wie eine Lampe: Dimmer, RGB und Shutter.
+      </p>
+      <ul id="wled-list" class="devices"></ul>
+      <div class="row">
+        <input id="wled-ip" class="text" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="192.168.0.60" aria-label="IP-Adresse des WLED-Geräts">
+        <button id="wled-add" class="btn primary" type="button">Gerät hinzufügen</button>
+        <button id="wled-discover" class="btn" type="button">Im Netzwerk suchen</button>
+      </div>
+      <div id="wled-found" class="found"></div>
+      <p id="wled-msg" class="field-error" aria-live="polite"></p>
     </section>
 
     <section id="sacn">
