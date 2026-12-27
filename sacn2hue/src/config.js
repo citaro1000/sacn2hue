@@ -26,10 +26,15 @@ const DEFAULTS = {
   },
 };
 
+const FILE_NAME = "sacn2hue.json";
+// Bis Version 1.1 hieß die Datei config.json. Home Assistant hält Dateien dieses
+// Namens in App-Ordnern für App-Beschreibungen, deshalb der eigene Name.
+const LEGACY_FILE_NAME = "config.json";
+
 class Config {
   constructor(dir) {
     this.dir = dir;
-    this.file = path.join(dir, "config.json");
+    this.file = path.join(dir, FILE_NAME);
     this.data = JSON.parse(JSON.stringify(DEFAULTS));
     this.rev = 1;
     this._timer = null;
@@ -37,6 +42,11 @@ class Config {
 
   load() {
     fs.mkdirSync(this.dir, { recursive: true });
+    const legacy = path.join(this.dir, LEGACY_FILE_NAME);
+    if (!fs.existsSync(this.file) && fs.existsSync(legacy)) {
+      fs.renameSync(legacy, this.file);
+      console.log(`Einstellungen umbenannt: ${LEGACY_FILE_NAME} heißt jetzt ${FILE_NAME}.`);
+    }
     let raw;
     try {
       raw = fs.readFileSync(this.file, "utf8");

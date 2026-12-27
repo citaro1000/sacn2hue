@@ -4,18 +4,22 @@ Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen. Jede Lampe ist ein
 Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt in
 der Weboberfläche. Über den Shutter-Kanal können die Lampen stroben.
 
-Gedacht für einen Raspberry Pi 3B oder 4B, läuft aber auf jedem Rechner mit
-Node.js ab Version 18.
+Läuft als App in Home Assistant (früher: Add-on) oder als Dienst auf einem
+Raspberry Pi 3B oder 4B, außerdem auf jedem Rechner mit Node.js ab Version 18.
+
+Die Bedienung beschreibt die [Anleitung](sacn2hue/DOCS.md).
 
 > **Stand der Erprobung:** Der komplette Weg (sACN-Empfang, Patch, Kopplung,
 > verschlüsselter Stream) ist gegen eine simulierte Bridge getestet. An einer
-> echten Hue Bridge lief das Programm noch nicht. Rechne beim ersten Aufbau mit
-> Nacharbeit.
+> echten Hue Bridge lief das Programm noch nicht. Auch der Bau der App in
+> Home Assistant ist noch nicht erprobt; der Betrieb hinter dem Ingress ist nur
+> nachgestellt. Rechne beim ersten Aufbau mit Nacharbeit.
 
 ## Was du brauchst
 
-- Raspberry Pi mit Raspberry Pi OS (Bookworm oder neuer), im selben Netz wie
-  Lichtpult und Bridge
+- Home Assistant OS oder Supervised, oder einen Raspberry Pi mit Raspberry Pi OS
+  (Bookworm oder neuer). Der Rechner muss im selben Netz hängen wie Lichtpult
+  und Bridge.
 - Hue Bridge (das eckige Modell; die Bridge Pro nutzt dieselbe Schnittstelle,
   ist hier aber ungeprüft)
 - In der Hue-App einen **Entertainment-Bereich** mit den Lampen, die du steuern
@@ -31,17 +35,51 @@ Grenzen, die von Hue kommen:
 - Hue-Lampen hängen an Zigbee und reagieren träger als DMX-Scheinwerfer. Fades
   und Farbwechsel sehen gut aus, schnelle Strobes und harte Chases nicht.
 
+## Installation in Home Assistant
+
+sacn2hue wird als App-Repository eingebunden. Home Assistant baut die App bei
+der Installation auf dem eigenen Rechner; das braucht Internet und dauert ein
+paar Minuten.
+
+1. In Home Assistant: Einstellungen › Apps › App-Store (unten rechts).
+2. Im Menü mit den drei Punkten „Repositories“ wählen und diese Adresse
+   hinzufügen:
+
+   ```
+   https://github.com/citaro1000/sacn2hue
+   ```
+
+   Oder direkt über diesen Link:
+   [Repository in Home Assistant hinzufügen](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fcitaro1000%2Fsacn2hue)
+3. Im Store erscheint der Abschnitt „sacn2hue“. Die App öffnen und installieren.
+4. „In der Seitenleiste anzeigen“ einschalten und die App starten.
+5. In der Seitenleiste „sACN → Hue“ öffnen.
+
+Solange das Repository auf GitHub privat ist, kann Home Assistant es nur mit
+einem Zugriffstoken lesen. Dann gehört das Token in die Adresse, der Link oben
+funktioniert in dem Fall nicht:
+
+```
+https://citaro1000:<TOKEN>@github.com/citaro1000/sacn2hue
+```
+
+Nimm dafür ein persönliches Zugriffstoken, das nur dieses Repository lesen darf.
+
+Neue Versionen zeigt Home Assistant von selbst als Update an. Netzwerk, Zugriff
+und Fehlersuche stehen in der [Anleitung](sacn2hue/DOCS.md).
+
 ## Installation auf dem Pi
 
 ```bash
 git clone https://github.com/citaro1000/sacn2hue.git
-cd sacn2hue
+cd sacn2hue/sacn2hue
 sudo ./install.sh
 ```
 
-Das Repository ist privat. Der Pi braucht zum Klonen deshalb eine Anmeldung bei
-GitHub, am einfachsten mit `sudo apt install gh` und `gh auth login`. Ohne git
-geht es auch: Ordner auf den Pi kopieren und dort `sudo ./install.sh` starten.
+Ist das Repository privat, braucht der Pi zum Klonen eine Anmeldung bei GitHub,
+am einfachsten mit `sudo apt install gh` und `gh auth login`. Ohne git geht es
+auch: den Unterordner `sacn2hue` auf den Pi kopieren und dort
+`sudo ./install.sh` starten.
 
 Das Skript installiert bei Bedarf Node.js und die DTLS-Bibliothek, legt das
 Programm nach `/opt/sacn2hue` und richtet einen Dienst ein, der beim Booten
@@ -50,94 +88,11 @@ startet. Am Ende nennt es die Adresse der Weboberfläche, normalerweise
 
 Ist Port 80 schon belegt: `sudo PORT=8080 ./install.sh`.
 
-## Einrichten
-
-1. Weboberfläche öffnen.
-2. Bridge suchen lassen oder ihre IP-Adresse eintragen, die runde Taste auf der
-   Bridge drücken, „Koppeln“ wählen.
-3. Entertainment-Bereich wählen.
-4. Lampen patchen.
-
-Gib der Bridge im Router eine feste IP-Adresse. Ändert sie sich, findet
-sacn2hue die Bridge nicht mehr und du musst neu koppeln.
-
-## Patchen
-
-Jede Lampe hat drei Felder:
-
-| Feld    | Kanäle | Inhalt                         |
-|---------|--------|--------------------------------|
-| Dimmer  | 1      | Helligkeit                     |
-| RGB     | 3      | Rot, Grün, Blau                |
-| Shutter | 1      | Strobe, siehe unten            |
-
-Die Adressen sind unabhängig. Sie dürfen in verschiedenen Universen
-liegen, und mehrere Lampen dürfen sich eine Adresse teilen, etwa ein gemeinsamer
-Dimmer für eine ganze Gruppe.
-
-- **Schreibweise:** `Universum.Kanal`, zum Beispiel `1.101`. Auch `1/101` und
-  `1,101` gehen. Eine einzelne Zahl bis 512 meint Universum 1, darüber wird
-  durchgezählt (`513` wird zu `2.001`).
-- **Nur RGB gepatcht:** Die Lampe läuft mit voller Helligkeit, die Farbe
-  bestimmt alles.
-- **Nur Dimmer gepatcht:** Die Lampe leuchtet weiß und folgt dem Dimmer.
-- **Shutter nicht gepatcht:** Die Lampe blitzt nie.
-- **Nichts gepatcht:** sacn2hue steuert die Lampe nicht an.
-- **Enter** übernimmt die Eingabe und springt zur nächsten Lampe.
-- **Fortlaufend patchen** vergibt allen Lampen des Bereichs Adressen am Stück,
-  wahlweise mit 4 Kanälen (Dimmer, R, G, B), 5 Kanälen (Dimmer, R, G, B,
-  Shutter) oder 3 Kanälen (R, G, B).
-- **Blinken** lässt eine Lampe kurz aufleuchten, damit du sie im Raum findest.
-
-Die Ausgabe ist Dimmer mal Farbe, gerechnet mit 16 Bit je Farbe.
-
-## Strobe
-
-Der Shutter-Kanal löst den Strobe nur in einem DMX-Bereich aus, den du im
-Abschnitt „Strobe“ der Weboberfläche festlegst. Voreingestellt ist 11 bis 255.
-So passt der Kanal zu dem Geräteprofil, das du im Pult benutzt.
-
-- **Wert im Bereich:** Die Lampe blitzt. Am unteren Ende des Bereichs mit der
-  langsamsten, am oberen mit der schnellsten eingestellten Frequenz
-  (voreingestellt 1 bis 10 Hz), dazwischen gleichmäßig ansteigend.
-- **Wert außerhalb, darunter wie darüber:** Die Lampe bleibt offen und folgt
-  nur Dimmer und Farbe.
-- Der Bereich gilt für alle Lampen gemeinsam.
-- Lampen, die am selben Shutter-Kanal hängen, blitzen im Gleichtakt.
-- Ein Blitz ist die halbe Periode lang hell, in der Farbe und Helligkeit, die
-  Dimmer und RGB gerade vorgeben.
-
-Erlaubt sind 0,2 bis 12,5 Hz. Wie schnell Hue-Lampen noch sauber blitzen, ist
-an echter Hardware nicht erprobt. Fang langsam an und stell die schnellste
-Frequenz nach dem ein, was deine Lampen mitmachen.
-
-## sACN
-
-- Port 5568, Multicast und Unicast
-- Abonniert werden die Universen, die im Patch vorkommen
-- Senden mehrere Quellen auf ein Universum, gilt die höchste Priorität. Bei
-  gleicher Priorität gewinnt je Kanal der höhere Wert (HTP).
-- Vorschau-Daten und Prioritäten pro Kanal (Startcode 0xDD) werden ignoriert
-
-Der Abschnitt „sACN-Eingang“ der Weboberfläche zeigt, von welchen Quellen auf
-welchen Universen etwas ankommt. Das hilft, wenn das Pult auf einem anderen
-Universum sendet als gepatcht.
-
-## Wenn kein sACN anliegt
-
-- **Lampen freigeben** (Voreinstellung): Der Stream beginnt mit dem ersten
-  sACN-Paket. Bleibt das Signal aus, hält sacn2hue den letzten Stand noch die
-  eingestellte Zeit und beendet dann den Stream. Danach gehören die Lampen
-  wieder der Bridge und lassen sich mit der Hue-App schalten. Als Signalverlust
-  gilt, wie bei sACN üblich, 2,5 Sekunden ohne Paket.
-- **Letzten Wert halten:** Der Stream läuft dauerhaft.
-
-Der Schalter „Ausgabe“ oben rechts beendet den Stream sofort.
-
 ## Ohne Bridge ausprobieren
 
-Im Ordner `tools` liegen eine simulierte Bridge und ein sACN-Testsender. Die
-simulierte Bridge braucht das Programm `openssl`.
+Im Ordner `sacn2hue/tools` liegen eine simulierte Bridge und ein
+sACN-Testsender. Die simulierte Bridge braucht das Programm `openssl`. Die
+Befehle laufen im Unterordner `sacn2hue`, einmalig vorher `npm install`.
 
 ```bash
 node tools/mock-bridge.js          # Terminal 1: simulierte Bridge
@@ -156,7 +111,7 @@ Mit `--shutter 200` schickt er fünf Kanäle je Lampe (Dimmer, R, G, B, Shutter)
 und setzt den Shutter auf den angegebenen Wert. Die simulierte Bridge zeigt
 dann, wie oft pro Sekunde eine Lampe blitzt.
 
-## Betrieb
+## Betrieb auf dem Pi
 
 | Aufgabe                 | Befehl                                         |
 |-------------------------|------------------------------------------------|
@@ -166,7 +121,7 @@ dann, wie oft pro Sekunde eine Lampe blitzt.
 | Entfernen               | `sudo ./install.sh --remove`                   |
 | Tests laufen lassen     | `npm test`                                     |
 
-Kopplung und Patch liegen in `/var/lib/sacn2hue/config.json`. Die Datei enthält
+Kopplung und Patch liegen in `/var/lib/sacn2hue/sacn2hue.json`. Die Datei enthält
 den Schlüssel für die Bridge. Wer sie sichert und auf einen anderen Pi kopiert,
 muss dort nicht neu koppeln.
 
@@ -174,12 +129,15 @@ Ein Wert lässt sich nur in dieser Datei ändern (danach Dienst neu starten):
 `settings.fps` legt fest, wie oft pro Sekunde Werte an die Bridge gehen
 (Voreinstellung 50, erlaubt 10 bis 60).
 
-Die Weboberfläche hat kein Passwort. Betreib den Pi nur in einem Netz, dem du
-vertraust.
+Auf dem Pi hat die Weboberfläche kein Passwort. Betreib ihn nur in einem Netz,
+dem du vertraust.
 
 ## Aufbau
 
 ```
+repository.yaml     Macht das Repository für Home Assistant zum App-Repository
+sacn2hue/           Die App. Alles Folgende liegt in diesem Ordner.
+
 src/index.js        Start, verbindet die Teile
 src/sacn.js         sACN-Empfänger
 src/engine.js       Patch: DMX-Werte zu Lampenfarben, Start und Stopp des Streams
@@ -190,6 +148,12 @@ src/config.js       Einstellungen speichern
 public/             Die Oberfläche selbst (HTML, CSS, JavaScript, Schrift)
 tools/              Simulierte Bridge und Testsender
 test/               Automatische Tests
+
+config.yaml         Beschreibung der App für Home Assistant
+Dockerfile, run.sh  Bau und Start der App in Home Assistant
+translations/       Texte für die Option der App
+DOCS.md             Anleitung, in Home Assistant unter „Dokumentation“
+install.sh          Einrichtung als Dienst auf dem Pi
 ```
 
 Einzige fremde Bibliothek ist `node-dtls-client` (MIT-Lizenz) für die

@@ -1,0 +1,4 @@
+# Macht dieses Repository für Home Assistant zum App-Repository.
+name: sacn2hue
+url: https://github.com/citaro1000/sacn2hue
+maintainer: citaro1000

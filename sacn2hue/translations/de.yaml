@@ -1,0 +1,6 @@
+configuration:
+  direct_access:
+    name: Direkter Zugriff ohne Home Assistant
+    description: >-
+      Öffnet die Oberfläche zusätzlich unter http://ADRESSE-DIESES-RECHNERS:5569,
+      ohne Anmeldung. Nur in einem Netz einschalten, dem du vertraust.

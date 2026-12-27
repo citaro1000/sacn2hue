@@ -34,8 +34,14 @@ class ApiError extends Error {
   }
 }
 
-function createServer({ config, engine, stream, api, publicDir, version }) {
+/**
+ * @param {string[]} [allowFrom] Sind hier Adressen genannt, nimmt der Server nur
+ *   Anfragen von ihnen an. Als Home-Assistant-App ist das die Adresse des
+ *   Ingress, damit die Oberfläche nur über Home Assistant erreichbar ist.
+ */
+function createServer({ config, engine, stream, api, publicDir, version, allowFrom = [] }) {
   const clients = new Set();
+  const refused = new Map(); // Absender -> Zeitpunkt der letzten Protokollzeile
 
   function state() {
     const d = config.data;
@@ -93,6 +99,9 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
 
   const routes = {
     "GET /api/state": async () => state(),
+
+    // Derselbe Live-Stand wie im Ereignisstrom, zum Abfragen.
+    "GET /api/live": async () => ({ rev: config.rev, status: engine.status(), live: engine.live }),
 
     "POST /api/bridge/discover": async () => ({ bridges: await api.discover() }),
 
@@ -311,6 +320,21 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
   push.unref();
 
   async function handle(req, res) {
+    if (allowFrom.length) {
+      const from = String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
+      if (!allowFrom.includes(from)) {
+        const now = Date.now();
+        if (now - (refused.get(from) || 0) > 60000) {
+          if (refused.size > 100) refused.clear();
+          refused.set(from, now);
+          console.log(`Anfrage von ${from} abgelehnt. Erlaubt ist nur ${allowFrom.join(", ")}.`);
+        }
+        res.writeHead(403, { "Content-Type": MIME[".txt"] });
+        res.end(`Diese Oberfläche ist nur über Home Assistant erreichbar.\nAbsender dieser Anfrage: ${from}\n`);
+        return;
+      }
+    }
+
     const url = new URL(req.url, "http://localhost");
     const route = routes[`${req.method} ${url.pathname}`];
 

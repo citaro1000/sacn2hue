@@ -1,0 +1,22 @@
+# sacn2hue als Home-Assistant-App (früher: Add-on).
+name: sacn2hue
+version: "1.2.0"
+slug: sacn2hue
+description: Steuert Philips-Hue-Lampen per sACN vom Lichtpult. Mit Oberfläche zum Patchen.
+url: https://github.com/citaro1000/sacn2hue
+arch:
+  - aarch64
+  - amd64
+init: false
+# Das Netz des Rechners statt eines Docker-Netzes: nötig, damit sACN per
+# Multicast ankommt.
+host_network: true
+# Die Oberfläche erscheint in Home Assistant. Die Anmeldung übernimmt Home Assistant.
+ingress: true
+ingress_port: 5569
+panel_icon: mdi:spotlight-beam
+panel_title: sACN → Hue
+options:
+  direct_access: false
+schema:
+  direct_access: bool

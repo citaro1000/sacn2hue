@@ -37,7 +37,9 @@
         : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
     let res;
     try {
-      res = await fetch(path, options);
+      // Adressen relativ zur Seite. So läuft die Oberfläche auch unter einem
+      // Unterpfad, etwa hinter dem Ingress von Home Assistant.
+      res = await fetch(path.replace(/^\//, ""), options);
     } catch (_) {
       throw new Error("Das Gerät antwortet nicht.");
     }
@@ -91,18 +93,36 @@
     toastTimer = setTimeout(() => (node.hidden = true), 6000);
   }
 
+  function onLive(msg) {
+    $("offline").hidden = true;
+    if (!S) return refresh();
+    S.status = msg.status;
+    S.live = msg.live;
+    if (msg.rev !== S.rev) refresh();
+    else renderLive();
+  }
+
   function listen() {
-    const events = new EventSource("/api/events");
+    let lastEvent = 0;
+    let asking = false;
+    const events = new EventSource("api/events");
     events.onmessage = (e) => {
-      $("offline").hidden = true;
-      if (!S) return refresh();
-      const msg = JSON.parse(e.data);
-      S.status = msg.status;
-      S.live = msg.live;
-      if (msg.rev !== S.rev) refresh();
-      else renderLive();
+      lastEvent = Date.now();
+      onLive(JSON.parse(e.data));
     };
-    events.onerror = () => ($("offline").hidden = false);
+
+    // Manche Zwischenstationen halten den Ereignisstrom zurück. Kommt drei
+    // Sekunden nichts an, fragt die Seite den Stand selbst ab, bis er wieder läuft.
+    setInterval(async () => {
+      if (asking || Date.now() - lastEvent < 3000) return;
+      asking = true;
+      try {
+        onLive(await call("/api/live"));
+      } catch (_) {
+        $("offline").hidden = false;
+      }
+      asking = false;
+    }, 500);
   }
 
   // ------------------------------------------------------------- Zeichnen

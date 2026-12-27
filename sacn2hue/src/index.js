@@ -15,6 +15,8 @@ const { version } = require("../package.json");
 const PORT = Number(process.env.PORT) || 8080;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "..", "data");
 const PUBLIC_DIR = path.join(__dirname, "..", "public");
+// Kommagetrennte Liste von Adressen, die die Weboberfläche aufrufen dürfen. Leer: alle.
+const ALLOW_FROM = (process.env.ALLOW_FROM || "").split(",").map((s) => s.trim()).filter(Boolean);
 
 const config = new Config(DATA_DIR).load();
 const sacn = new SacnReceiver();
@@ -28,7 +30,7 @@ stream.on("state", (state, message) => {
 sacn.start();
 engine.start();
 
-const server = createServer({ config, engine, stream, api, publicDir: PUBLIC_DIR, version });
+const server = createServer({ config, engine, stream, api, publicDir: PUBLIC_DIR, version, allowFrom: ALLOW_FROM });
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") console.error(`Port ${PORT} ist belegt. Setz PORT auf einen freien Port.`);
   else if (err.code === "EACCES") console.error(`Port ${PORT} darf dieser Benutzer nicht öffnen. Nimm einen Port über 1024.`);
@@ -37,6 +39,7 @@ server.on("error", (err) => {
 });
 server.listen(PORT, () => {
   console.log(`sacn2hue ${version} läuft. Weboberfläche auf Port ${PORT}, Einstellungen in ${config.file}`);
+  if (ALLOW_FROM.length) console.log(`Die Weboberfläche nimmt nur Anfragen von ${ALLOW_FROM.join(", ")} an.`);
 });
 
 // Die Lampenliste beim Start auffrischen. Klappt das nicht, weil die Bridge

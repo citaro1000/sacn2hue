@@ -1,0 +1,6 @@
+configuration:
+  direct_access:
+    name: Direct access without Home Assistant
+    description: >-
+      Also serves the interface at http://ADDRESS-OF-THIS-HOST:5569 without a
+      login. Only turn this on in a network you trust.
