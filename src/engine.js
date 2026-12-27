@@ -2,8 +2,12 @@
 // Rechnet DMX-Werte nach Patch in Lampenfarben um und entscheidet, wann der
 // Stream zur Bridge läuft.
 
+const { DEFAULTS } = require("./config");
+
 const IDENTIFY_MS = 1800;
 const IDENTIFY_BLINK_MS = 300;
+// Anteil einer Blitzperiode, in dem die Lampe leuchtet.
+const STROBE_DUTY = 0.5;
 
 /**
  * Rechnet 8-Bit-Dimmer und 8-Bit-RGB in die 16-Bit-Werte der Bridge um.
@@ -12,6 +16,22 @@ const IDENTIFY_BLINK_MS = 300;
 function mix(dim, r, g, b) {
   const k = (dim * 65535) / 65025;
   return { r: Math.round(r * k), g: Math.round(g * k), b: Math.round(b * k) };
+}
+
+/**
+ * Blitzfrequenz in Hertz für einen Wert des Shutter-Kanals. Außerhalb des
+ * eingestellten DMX-Bereichs 0, das heißt: Lampe offen, kein Strobe.
+ * Innerhalb steigt die Frequenz gleichmäßig von minHz auf maxHz.
+ */
+function strobeHz(value, s) {
+  if (value < s.from || value > s.to) return 0;
+  if (s.to === s.from) return s.maxHz;
+  return s.minHz + ((value - s.from) / (s.to - s.from)) * (s.maxHz - s.minHz);
+}
+
+/** Hat die Lampe mindestens eine Adresse? */
+function hasPatch(p) {
+  return Boolean(p && (p.dim || p.rgb || p.shutter));
 }
 
 class Engine {
@@ -23,6 +43,9 @@ class Engine {
     this.live = {};
     this.lastSignal = -Infinity;
     this.identifying = new Map();
+    // Fortschritt der Blitzperiode (0 bis 1) je Shutter-Adresse
+    this.phases = new Map();
+    this._lastTick = 0;
     this._timer = null;
     this._fps = 0;
   }
@@ -46,8 +69,7 @@ class Engine {
   }
 
   isPatched(key) {
-    const p = this.config.data.patch[key];
-    return Boolean(p && (p.dim || p.rgb));
+    return hasPatch(this.config.data.patch[key]);
   }
 
   patchedCount() {
@@ -65,6 +87,7 @@ class Engine {
         if (!p) continue;
         if (p.dim) universes.add(p.dim.u);
         if (p.rgb) universes.add(p.rgb.u);
+        if (p.shutter) universes.add(p.shutter.u);
       }
     }
     this.sacn.setUniverses(universes);
@@ -111,19 +134,46 @@ class Engine {
       return cache.get(u);
     };
 
+    // Shutter: je Adresse einmal pro Durchlauf auswerten. Lampen am selben
+    // Kanal teilen sich die Phase und blitzen deshalb gemeinsam.
+    const strobe = this.config.data.settings.strobe || DEFAULTS.settings.strobe;
+    const dt = Math.min(0.1, Math.max(0, (now - this._lastTick) / 1000));
+    this._lastTick = now;
+    const shutters = new Map();
+    const shutter = (addr) => {
+      const id = `${addr.u}.${addr.a}`;
+      let s = shutters.get(id);
+      if (!s) {
+        const d = dmx(addr.u);
+        const hz = strobeHz(d ? d.data[addr.a - 1] : 0, strobe);
+        let open = true;
+        if (hz > 0) {
+          // Ein neuer Strobe beginnt mit einem Blitz, danach läuft die Phase weiter.
+          const phase = this.phases.has(id) ? (this.phases.get(id) + hz * dt) % 1 : 0;
+          this.phases.set(id, phase);
+          open = phase < STROBE_DUTY;
+        }
+        s = { hz, open };
+        shutters.set(id, s);
+      }
+      return s;
+    };
+
     const frame = [];
     const live = {};
     if (area) {
       for (const ch of area.channels) {
         const p = patch[ch.key];
-        const patched = Boolean(p && (p.dim || p.rgb));
+        const patched = hasPatch(p);
         const until = this.identifying.get(ch.key);
         if (until !== undefined && now >= until) this.identifying.delete(ch.key);
         const identify = until !== undefined && now < until;
         if (!patched && !identify) continue;
 
-        // Ohne Dimmer läuft die Lampe voll, ohne RGB leuchtet sie weiß.
+        // Ohne Dimmer läuft die Lampe voll, ohne RGB leuchtet sie weiß,
+        // ohne Shutter bleibt sie offen.
         let dim = 255, r = 255, g = 255, b = 255;
+        let hz = 0, open = true;
         if (patched) {
           if (p.dim) {
             const d = dmx(p.dim.u);
@@ -140,18 +190,28 @@ class Engine {
               r = g = b = 0;
             }
           }
-          live[ch.key] = [dim, r, g, b];
+          if (p.shutter) ({ hz, open } = shutter(p.shutter));
+          live[ch.key] = [dim, r, g, b, Math.round(hz * 10) / 10];
         }
 
         if (identify) {
           const on = Math.floor((until - now) / IDENTIFY_BLINK_MS) % 2 === 1;
           const v = on ? 65535 : 0;
           frame.push({ id: ch.id, r: v, g: v, b: v });
+        } else if (!open) {
+          frame.push({ id: ch.id, r: 0, g: 0, b: 0 });
         } else {
           const out = mix(dim, r, g, b);
           frame.push({ id: ch.id, r: out.r, g: out.g, b: out.b });
         }
       }
+    }
+
+    // Phasen von Kanälen vergessen, die nicht mehr blitzen. Der nächste Strobe
+    // dort beginnt dann wieder mit einem Blitz.
+    for (const id of this.phases.keys()) {
+      const s = shutters.get(id);
+      if (!s || s.hz === 0) this.phases.delete(id);
     }
 
     if (signal) this.lastSignal = now;
@@ -223,4 +283,4 @@ class Engine {
   }
 }
 
-module.exports = { Engine, mix };
+module.exports = { Engine, mix, strobeHz };

@@ -12,7 +12,7 @@ const DEFAULTS = {
   // damit der Stream nach einem Neustart auch ohne erneute Abfrage starten kann.
   areas: [],
   areaId: null,
-  // Schlüssel der Lampe -> { dim: {u,a}|null, rgb: {u,a}|null }
+  // Schlüssel der Lampe -> { dim: {u,a}|null, rgb: {u,a}|null, shutter: {u,a}|null }
   patch: {},
   settings: {
     enabled: true,
@@ -20,6 +20,9 @@ const DEFAULTS = {
     mode: "auto",
     releaseSeconds: 5,
     fps: 50,
+    // Shutter-Kanal: Nur DMX-Werte von "from" bis "to" lösen den Strobe aus.
+    // In diesem Bereich steigt die Blitzfrequenz von minHz auf maxHz.
+    strobe: { from: 11, to: 255, minHz: 1, maxHz: 10 },
   },
 };
 
@@ -46,7 +49,11 @@ class Config {
       this.data = {
         ...this.data,
         ...stored,
-        settings: { ...DEFAULTS.settings, ...(stored.settings || {}) },
+        settings: {
+          ...DEFAULTS.settings,
+          ...(stored.settings || {}),
+          strobe: { ...DEFAULTS.settings.strobe, ...((stored.settings && stored.settings.strobe) || {}) },
+        },
       };
     } catch (err) {
       // Kaputte Datei nicht überschreiben, sondern beiseitelegen.

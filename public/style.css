@@ -22,7 +22,7 @@
   --bad: #ff8172;
   --sans: "Barlow", system-ui, -apple-system, "Segoe UI", sans-serif;
   --narrow: "Barlow Condensed", "Barlow", system-ui, sans-serif;
-  --page: 60rem;
+  --page: 66rem;
   --gutter: clamp(16px, 4vw, 40px);
 }
 
@@ -192,7 +192,7 @@ input[type="radio"] { accent-color: var(--amber); width: 18px; height: 18px; mar
 .lamp {
   display: grid;
   grid-template-columns: 34px minmax(0, 1fr) auto;
-  grid-template-areas: "lens name blink" ". addrs addrs";
+  grid-template-areas: "lens name blink" "addrs addrs addrs";
   align-items: center;
   gap: 8px 14px;
   padding: 12px 0 14px;
@@ -214,10 +214,12 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 .lamp[data-patched="false"] .lamp-name { color: var(--muted); }
 .lamp > .btn { grid-area: blink; }
 
-.addrs { grid-area: addrs; display: flex; flex-wrap: wrap; gap: 10px 22px; }
+/* Schmal: die drei Felder stehen nebeneinander unter dem Namen. */
+.addrs { grid-area: addrs; display: flex; flex-wrap: wrap; gap: 10px 12px; }
 .addr { display: block; }
-.addr.dim { flex: 0 0 5.6rem; }
-.addr.rgb { flex: 0 0 9.4rem; }
+.addr.dim, .addr.shutter { flex: 0 0 5.2rem; }
+.addr.rgb { flex: 0 0 8rem; }
+.addr .addr-input { width: 5.2rem; }
 .addr-label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 13.5px; }
 .addr-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
 /* Ende des RGB-Bereichs, gehört zur Adresse: 1.002–004 */
@@ -263,6 +265,13 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 .choice label span { color: var(--muted); font-size: 15px; }
 .choice label { cursor: pointer; }
 
+/* Einstellung mit Namen, Feldern und Erläuterung */
+.pair { display: grid; gap: 4px 18px; align-items: center; padding: 8px 0; }
+.pair-label { font-weight: 500; }
+.pair-fields { white-space: nowrap; }
+.pair-note { color: var(--muted); font-size: 15px; }
+.pair + .hint { margin-top: 12px; }
+
 /* ------------------------------------------------------------- Kopplung */
 
 .steps { margin: 0; padding-left: 1.5rem; max-width: 62ch; }
@@ -292,11 +301,21 @@ footer { padding-top: 18px; border-top: 1px solid var(--rule); color: var(--mute
   .top-inner { grid-template-columns: auto 1fr auto; grid-template-areas: "title signals switch"; gap: 10px 36px; }
   .signals li { grid-template-columns: 12px 2.6rem minmax(0, 1fr); }
 
+  .pair { grid-template-columns: 7.5rem 15.5rem minmax(0, 1fr); }
+  .section-head h2 { flex-basis: auto; }
+  .area { flex: 0 1 auto; flex-wrap: nowrap; }
+  .area label { flex-basis: auto; }
+  .area .select { flex: 0 1 auto; }
+}
+
+/* ------------------------------------------- Breit: Patch als Tabelle */
+
+@media (min-width: 1020px) {
   /* Jede Zeile ist ein eigenes Raster. Feste Spaltenbreiten halten Kopf und Zeilen in einer Flucht. */
   .lamp-head, .lamp {
-    grid-template-columns: 34px minmax(8rem, 1fr) 10.5rem 17.5rem 4.75rem;
-    grid-template-areas: "lens name dim rgb blink";
-    column-gap: 18px;
+    grid-template-columns: 34px minmax(8rem, 1fr) 9.4rem 15.5rem 10rem 4.75rem;
+    grid-template-areas: "lens name dim rgb shutter blink";
+    column-gap: 16px;
   }
   .lamp-head { display: grid; padding: 0 0 6px; color: var(--muted); font-size: 13.5px; }
 
@@ -308,12 +327,10 @@ footer { padding-top: 18px; border-top: 1px solid var(--rule); color: var(--mute
   .addrs { display: contents; }
   .addr.dim { grid-area: dim; }
   .addr.rgb { grid-area: rgb; }
+  .addr.shutter { grid-area: shutter; }
+  .addr .addr-input { width: 5.6rem; flex: none; }
   .addr-line { flex-wrap: nowrap; }
   .val { flex-basis: auto; margin-left: auto; text-align: right; }
-  .section-head h2 { flex-basis: auto; }
-  .area { flex: 0 1 auto; flex-wrap: nowrap; }
-  .area label { flex-basis: auto; }
-  .area .select { flex: 0 1 auto; }
   .addr-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 

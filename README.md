@@ -1,8 +1,8 @@
 # sacn2hue
 
 Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen. Jede Lampe ist ein
-Gerät mit Dimmer und RGB. Beide Adressen patchst du getrennt in der
-Weboberfläche.
+Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt in
+der Weboberfläche. Über den Shutter-Kanal können die Lampen stroben.
 
 Gedacht für einen Raspberry Pi 3B oder 4B, läuft aber auf jedem Rechner mit
 Node.js ab Version 18.
@@ -63,14 +63,15 @@ sacn2hue die Bridge nicht mehr und du musst neu koppeln.
 
 ## Patchen
 
-Jede Lampe hat zwei Felder:
+Jede Lampe hat drei Felder:
 
-| Feld   | Kanäle | Inhalt              |
-|--------|--------|---------------------|
-| Dimmer | 1      | Helligkeit          |
-| RGB    | 3      | Rot, Grün, Blau     |
+| Feld    | Kanäle | Inhalt                         |
+|---------|--------|--------------------------------|
+| Dimmer  | 1      | Helligkeit                     |
+| RGB     | 3      | Rot, Grün, Blau                |
+| Shutter | 1      | Strobe, siehe unten            |
 
-Die beiden Adressen sind unabhängig. Sie dürfen in verschiedenen Universen
+Die Adressen sind unabhängig. Sie dürfen in verschiedenen Universen
 liegen, und mehrere Lampen dürfen sich eine Adresse teilen, etwa ein gemeinsamer
 Dimmer für eine ganze Gruppe.
 
@@ -80,13 +81,35 @@ Dimmer für eine ganze Gruppe.
 - **Nur RGB gepatcht:** Die Lampe läuft mit voller Helligkeit, die Farbe
   bestimmt alles.
 - **Nur Dimmer gepatcht:** Die Lampe leuchtet weiß und folgt dem Dimmer.
+- **Shutter nicht gepatcht:** Die Lampe blitzt nie.
 - **Nichts gepatcht:** sacn2hue steuert die Lampe nicht an.
 - **Enter** übernimmt die Eingabe und springt zur nächsten Lampe.
 - **Fortlaufend patchen** vergibt allen Lampen des Bereichs Adressen am Stück,
-  wahlweise mit 4 Kanälen (Dimmer, R, G, B) oder 3 Kanälen (R, G, B).
+  wahlweise mit 4 Kanälen (Dimmer, R, G, B), 5 Kanälen (Dimmer, R, G, B,
+  Shutter) oder 3 Kanälen (R, G, B).
 - **Blinken** lässt eine Lampe kurz aufleuchten, damit du sie im Raum findest.
 
 Die Ausgabe ist Dimmer mal Farbe, gerechnet mit 16 Bit je Farbe.
+
+## Strobe
+
+Der Shutter-Kanal löst den Strobe nur in einem DMX-Bereich aus, den du im
+Abschnitt „Strobe“ der Weboberfläche festlegst. Voreingestellt ist 11 bis 255.
+So passt der Kanal zu dem Geräteprofil, das du im Pult benutzt.
+
+- **Wert im Bereich:** Die Lampe blitzt. Am unteren Ende des Bereichs mit der
+  langsamsten, am oberen mit der schnellsten eingestellten Frequenz
+  (voreingestellt 1 bis 10 Hz), dazwischen gleichmäßig ansteigend.
+- **Wert außerhalb, darunter wie darüber:** Die Lampe bleibt offen und folgt
+  nur Dimmer und Farbe.
+- Der Bereich gilt für alle Lampen gemeinsam.
+- Lampen, die am selben Shutter-Kanal hängen, blitzen im Gleichtakt.
+- Ein Blitz ist die halbe Periode lang hell, in der Farbe und Helligkeit, die
+  Dimmer und RGB gerade vorgeben.
+
+Erlaubt sind 0,2 bis 12,5 Hz. Wie schnell Hue-Lampen noch sauber blitzen, ist
+an echter Hardware nicht erprobt. Fang langsam an und stell die schnellste
+Frequenz nach dem ein, was deine Lampen mitmachen.
 
 ## sACN
 
@@ -128,6 +151,10 @@ zeigt im Terminal, welche Farbwerte bei ihr ankommen.
 
 Der Testsender taugt auch am echten Aufbau, wenn gerade kein Pult da ist:
 `node tools/sacn-send.js --host <IP des Pi> --lamps 8 --mode chase`.
+
+Mit `--shutter 200` schickt er fünf Kanäle je Lampe (Dimmer, R, G, B, Shutter)
+und setzt den Shutter auf den angegebenen Wert. Die simulierte Bridge zeigt
+dann, wie oft pro Sekunde eine Lampe blitzt.
 
 ## Betrieb
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 "use strict";
 // Kleiner sACN-Testsender. Schickt ein Muster für Lampen mit je vier Kanälen
-// (Dimmer, Rot, Grün, Blau) ab Kanal 1.
+// (Dimmer, Rot, Grün, Blau) ab Kanal 1. Mit --shutter sind es fünf Kanäle:
+// der fünfte ist der Shutter und bekommt den angegebenen festen Wert.
 //
 //   node tools/sacn-send.js --host 192.168.0.50      direkt an den Pi (Unicast)
 //   node tools/sacn-send.js                          per Multicast ins Netz
@@ -13,6 +14,7 @@
 //   --fps 40         Pakete pro Sekunde
 //   --priority 100   sACN-Priorität
 //   --seconds 0      nach so vielen Sekunden beenden (0 = läuft, bis Strg+C)
+//   --shutter 200    fünf Kanäle je Lampe, Shutter-Kanal steht auf diesem Wert
 
 const dgram = require("dgram");
 const crypto = require("crypto");
@@ -30,6 +32,8 @@ const mode = opt("mode", "rainbow");
 const fps = Number(opt("fps", 40));
 const priority = Number(opt("priority", 100));
 const seconds = Number(opt("seconds", 0));
+const shutter = opt("shutter", null);
+const footprint = shutter === null ? 4 : 5;
 const host = opt("host", multicastAddress(universe));
 
 function hsv(h, s, v) {
@@ -42,7 +46,7 @@ function hsv(h, s, v) {
 
 function pattern(t) {
   const slots = new Uint8Array(512);
-  for (let i = 0; i < lamps && i * 4 + 3 < 512; i++) {
+  for (let i = 0; i < lamps && (i + 1) * footprint <= 512; i++) {
     let dim = 255, rgb = [255, 255, 255];
     if (mode === "rainbow") {
       rgb = hsv((t / 8 + i / lamps) % 1, 1, 1);
@@ -53,7 +57,8 @@ function pattern(t) {
     } else if (mode === "off") {
       dim = 0;
     }
-    slots.set([dim, ...rgb], i * 4);
+    slots.set([dim, ...rgb], i * footprint);
+    if (shutter !== null) slots[i * footprint + 4] = Number(shutter);
   }
   return slots;
 }
@@ -64,7 +69,8 @@ let sequence = 0;
 const started = Date.now();
 
 socket.bind(() => {
-  console.log(`Sende „${mode}“ für ${lamps} Lampen auf Universum ${universe} an ${host}:${SACN_PORT}. Ende mit Strg+C.`);
+  const layout = shutter === null ? "4 Kanäle je Lampe" : `5 Kanäle je Lampe, Shutter auf ${shutter}`;
+  console.log(`Sende „${mode}“ für ${lamps} Lampen (${layout}) auf Universum ${universe} an ${host}:${SACN_PORT}. Ende mit Strg+C.`);
   const timer = setInterval(() => {
     const t = (Date.now() - started) / 1000;
     if (seconds > 0 && t >= seconds) {

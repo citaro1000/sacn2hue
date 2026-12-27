@@ -67,11 +67,12 @@
       <div id="patch-body" hidden>
         <p class="hint">
           Adressen als Universum.Kanal, zum Beispiel 1.101. Ohne Dimmer-Adresse läuft die Lampe voll,
-          ohne RGB-Adresse leuchtet sie weiß. Lampen ganz ohne Adresse steuert sacn2hue nicht an.
+          ohne RGB-Adresse leuchtet sie weiß, ohne Shutter-Adresse blitzt sie nie. Lampen ganz ohne
+          Adresse steuert sacn2hue nicht an.
         </p>
 
         <div class="lamp-head" aria-hidden="true">
-          <span></span><span>Lampe</span><span>Dimmer</span><span>RGB</span><span></span>
+          <span></span><span>Lampe</span><span>Dimmer</span><span>RGB</span><span>Shutter</span><span></span>
         </div>
         <ul id="lamps" class="lamps"></ul>
 
@@ -86,6 +87,7 @@
           <label>Kanäle je Lampe
             <select id="auto-layout" class="select">
               <option value="dimrgb">4: Dimmer, R, G, B</option>
+              <option value="dimrgbshutter">5: Dimmer, R, G, B, Shutter</option>
               <option value="rgb">3: R, G, B</option>
             </select>
           </label>
@@ -93,6 +95,36 @@
           <p id="auto-msg" class="field-error" aria-live="polite"></p>
         </form>
       </div>
+    </section>
+
+    <section id="strobe">
+      <h2>Strobe</h2>
+      <p>Der Shutter-Kanal löst den Strobe nur in einem festgelegten DMX-Bereich aus.</p>
+      <div class="pair">
+        <span class="pair-label" id="strobe-range-label">DMX-Bereich</span>
+        <span class="pair-fields" role="group" aria-labelledby="strobe-range-label">
+          von
+          <input id="strobe-from" class="num" type="number" min="0" max="255" step="1" inputmode="numeric" aria-label="Unterer DMX-Wert">
+          bis
+          <input id="strobe-to" class="num" type="number" min="0" max="255" step="1" inputmode="numeric" aria-label="Oberer DMX-Wert">
+        </span>
+        <span class="pair-note">Bei jedem anderen Wert bleibt die Lampe offen.</span>
+      </div>
+      <div class="pair">
+        <span class="pair-label" id="strobe-rate-label">Blitzfrequenz</span>
+        <span class="pair-fields" role="group" aria-labelledby="strobe-rate-label">
+          von
+          <input id="strobe-min" class="num" type="number" min="0.2" max="12.5" step="0.1" inputmode="decimal" aria-label="Langsamste Frequenz in Hertz">
+          bis
+          <input id="strobe-max" class="num" type="number" min="0.2" max="12.5" step="0.1" inputmode="decimal" aria-label="Schnellste Frequenz in Hertz">
+          Hz
+        </span>
+        <span class="pair-note">Steigt mit dem DMX-Wert vom unteren zum oberen Ende des Bereichs.</span>
+      </div>
+      <p class="hint">
+        Hue-Lampen reagieren träger als Scheinwerfer. Wie schnell deine noch sauber blitzen, zeigt nur
+        der Versuch. Stell die schnellste Frequenz danach ein.
+      </p>
     </section>
 
     <section id="sacn">

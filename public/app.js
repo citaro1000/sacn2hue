@@ -12,6 +12,14 @@
   const esc = (s) =>
     String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+  // Eingabefelder des Strobe-Bereichs und ihre Namen in den Einstellungen
+  const STROBE_FIELDS = [
+    ["strobe-from", "from"],
+    ["strobe-to", "to"],
+    ["strobe-min", "minHz"],
+    ["strobe-max", "maxHz"],
+  ];
+
   let S = null; // letzter vollständiger Stand vom Gerät
   let rows = new Map(); // Lampenschlüssel -> Elemente der Zeile
   let rowsFor = "";
@@ -138,6 +146,11 @@
     $("mode-always").checked = S.settings.mode === "always";
     if (document.activeElement !== $("release")) $("release").value = S.settings.releaseSeconds;
 
+    // Strobe-Bereich
+    for (const [id, field] of STROBE_FIELDS) {
+      if (document.activeElement !== $(id)) $(id).value = S.settings.strobe[field];
+    }
+
     $("version").textContent = `sacn2hue ${S.version}`;
     renderLive();
   }
@@ -159,9 +172,11 @@
     }
     for (const [key, row] of rows) {
       const p = S.patch[key] || {};
-      row.li.dataset.patched = String(Boolean(p.dim || p.rgb));
-      setField(row.dim, p.dim, p.rgb ? "voll" : "–");
-      setField(row.rgb, p.rgb, p.dim ? "weiß" : "–");
+      row.li.dataset.patched = String(Boolean(p.dim || p.rgb || p.shutter));
+      // Der Platzhalter sagt, was ohne Adresse gilt.
+      setField(row.dim, p.dim, p.rgb || p.shutter ? "voll" : "–");
+      setField(row.rgb, p.rgb, p.dim || p.shutter ? "weiß" : "–");
+      setField(row.shutter, p.shutter, p.dim || p.rgb ? "offen" : "–");
       row.rgb.span.textContent = p.rgb ? "–" + String(p.rgb.a + 2).padStart(3, "0") : "";
     }
   }
@@ -182,7 +197,8 @@
     const addrs = el("div", "addrs");
     const dim = buildField(ch, "dim", "Dimmer", 1);
     const rgb = buildField(ch, "rgb", "RGB", 3);
-    addrs.append(dim.root, rgb.root);
+    const shutter = buildField(ch, "shutter", "Shutter", 1);
+    addrs.append(dim.root, rgb.root, shutter.root);
     const blink = el("button", "btn quiet");
     blink.type = "button";
     blink.textContent = "Blinken";
@@ -197,7 +213,7 @@
       setTimeout(() => (blink.disabled = false), 1800);
     });
     li.append(lens, name, addrs, blink);
-    return { li, lens, dim, rgb };
+    return { li, lens, dim, rgb, shutter };
   }
 
   function buildField(ch, kind, label, footprint) {
@@ -296,6 +312,7 @@
       else row.lens.style.removeProperty("--c");
       row.dim.val.textContent = v && p.dim ? `${pad3(Math.round(v[0] / 2.55))} %` : "";
       row.rgb.val.textContent = v && p.rgb ? `${pad3(v[1])} ${pad3(v[2])} ${pad3(v[3])}` : "";
+      row.shutter.val.textContent = v && p.shutter ? (v[4] > 0 ? `${String(v[4]).replace(".", ",")} Hz` : "offen") : "";
     }
 
     // sACN-Eingang
@@ -348,7 +365,7 @@
     const msg = $("auto-msg");
     let start;
     try {
-      start = parseAddress($("auto-start").value, layout === "rgb" ? 3 : 4);
+      start = parseAddress($("auto-start").value, { rgb: 3, dimrgb: 4, dimrgbshutter: 5 }[layout]);
       if (!start) throw new Error("Gib eine Startadresse an.");
     } catch (err) {
       msg.textContent = err.message;
@@ -372,6 +389,24 @@
     $(id).addEventListener("change", (e) => change("/api/settings", { mode: e.target.value }));
   }
   $("release").addEventListener("change", (e) => change("/api/settings", { releaseSeconds: Number(e.target.value) }));
+
+  // Zahlenfelder beim Antippen markieren, damit der neue Wert den alten ersetzt.
+  for (const input of document.querySelectorAll(".num")) {
+    input.addEventListener("focus", () => input.select());
+  }
+
+  for (const [id, changed] of STROBE_FIELDS) {
+    $(id).addEventListener("change", async () => {
+      const strobe = {};
+      for (const [fieldId, field] of STROBE_FIELDS) strobe[field] = Number($(fieldId).value);
+      // Kreuzt ein Wert seinen Partner, zieht der Partner mit. So lässt sich der
+      // Bereich in beliebiger Reihenfolge verschieben.
+      if (strobe.from > strobe.to) strobe[changed === "from" ? "to" : "from"] = strobe[changed === "from" ? "from" : "to"];
+      if (strobe.minHz > strobe.maxHz) strobe[changed === "minHz" ? "maxHz" : "minHz"] = strobe[changed === "minHz" ? "minHz" : "maxHz"];
+      // Lehnt das Gerät die Werte ab, wieder die gültigen anzeigen.
+      if (!(await change("/api/settings", { strobe }))) render();
+    });
+  }
 
   $("unpair").addEventListener("click", () => {
     if (confirm("Bridge trennen? Der Patch bleibt gespeichert.")) change("/api/bridge/unpair", {}, $("unpair"));

@@ -80,6 +80,8 @@ const areas = [makeArea(1, "Bühne", [0, 1, 2, 3]), makeArea(2, "Bar", [4, 5])];
 let dtlsServer = null;
 let frames = 0;
 let lastFrame = null;
+const lit = new Map(); // Kanal -> leuchtet gerade
+const flashes = new Map(); // Kanal -> Blitze in dieser Sekunde
 
 function startDtls() {
   if (dtlsServer) return;
@@ -126,6 +128,11 @@ function handleFrame(buf) {
   for (let o = 52; o + 7 <= buf.length; o += 7) {
     channels.push({ id: buf[o], r: buf.readUInt16BE(o + 1), g: buf.readUInt16BE(o + 3), b: buf.readUInt16BE(o + 5) });
   }
+  for (const c of channels) {
+    const on = c.r + c.g + c.b > 0;
+    if (on && lit.get(c.id) === false) flashes.set(c.id, (flashes.get(c.id) || 0) + 1);
+    lit.set(c.id, on);
+  }
   frames += 1;
   lastFrame = { area: buf.toString("ascii", 16, 52), channels };
 }
@@ -134,10 +141,16 @@ if (!QUIET) {
   setInterval(() => {
     if (frames === 0) return;
     const text = lastFrame.channels
-      .map((c) => `${c.id}:${[c.r, c.g, c.b].map((v) => Math.round(v / 257)).join("/")}`)
+      .map((c) => {
+        const n = flashes.get(c.id) || 0;
+        const values = [c.r, c.g, c.b].map((v) => Math.round(v / 257)).join("/");
+        // Wer mehrmals pro Sekunde aus dem Dunkeln aufleuchtet, strobt.
+        return n >= 2 ? `${c.id}:Strobe ${n}/s` : `${c.id}:${values}`;
+      })
       .join("  ");
     console.log(`${String(frames).padStart(3)} Nachrichten/s  ${text}`);
     frames = 0;
+    flashes.clear();
   }, 1000);
 }
 

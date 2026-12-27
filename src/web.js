@@ -16,6 +16,16 @@ const MIME = {
   ".json": "application/json; charset=utf-8",
 };
 
+// Kanalbelegungen für „Fortlaufend patchen“
+const AUTO_LAYOUTS = {
+  rgb: { size: 3, make: (u, a) => ({ dim: null, rgb: { u, a }, shutter: null }) },
+  dimrgb: { size: 4, make: (u, a) => ({ dim: { u, a }, rgb: { u, a: a + 1 }, shutter: null }) },
+  dimrgbshutter: {
+    size: 5,
+    make: (u, a) => ({ dim: { u, a }, rgb: { u, a: a + 1 }, shutter: { u, a: a + 4 } }),
+  },
+};
+
 class ApiError extends Error {
   constructor(status, code, message) {
     super(message);
@@ -44,6 +54,7 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
         enabled: d.settings.enabled,
         mode: d.settings.mode,
         releaseSeconds: d.settings.releaseSeconds,
+        strobe: d.settings.strobe,
       },
       status: engine.status(),
       live: engine.live,
@@ -143,10 +154,11 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
       if (!area.channels.some((c) => c.key === body.key)) {
         throw new ApiError(400, "bad_key", "Diese Lampe gehört nicht zum gewählten Bereich.");
       }
-      const entry = { dim: null, rgb: null, ...(config.data.patch[body.key] || {}) };
+      const entry = { dim: null, rgb: null, shutter: null, ...(config.data.patch[body.key] || {}) };
       if (body.dim !== undefined) entry.dim = readAddress(body.dim, 1, "Dimmer");
       if (body.rgb !== undefined) entry.rgb = readAddress(body.rgb, 3, "RGB");
-      if (entry.dim || entry.rgb) config.data.patch[body.key] = entry;
+      if (body.shutter !== undefined) entry.shutter = readAddress(body.shutter, 1, "Shutter");
+      if (entry.dim || entry.rgb || entry.shutter) config.data.patch[body.key] = entry;
       else delete config.data.patch[body.key];
       engine.configChanged();
       return state();
@@ -154,16 +166,16 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
 
     "POST /api/patch/auto": async (body) => {
       const area = requireArea();
-      const layout = body.layout === "rgb" ? "rgb" : "dimrgb";
-      const footprint = layout === "rgb" ? 3 : 4;
+      if (!Object.prototype.hasOwnProperty.call(AUTO_LAYOUTS, body.layout)) {
+        throw new ApiError(400, "bad_layout", "Unbekannte Kanalbelegung.");
+      }
+      const layout = AUTO_LAYOUTS[body.layout];
+      const footprint = layout.size;
       let addr = readAddress(body.start, footprint, "Startadresse");
       if (!addr) throw new ApiError(400, "bad_address", "Gib eine Startadresse an.");
       for (const ch of area.channels) {
         if (addr.u > MAX_UNIVERSE) break;
-        config.data.patch[ch.key] =
-          layout === "rgb"
-            ? { dim: null, rgb: { ...addr } }
-            : { dim: { ...addr }, rgb: { u: addr.u, a: addr.a + 1 } };
+        config.data.patch[ch.key] = layout.make(addr.u, addr.a);
         addr = nextAddress(addr, footprint, footprint);
       }
       engine.configChanged();
@@ -192,6 +204,18 @@ function createServer({ config, engine, stream, api, publicDir, version }) {
           throw new ApiError(400, "bad_seconds", "Die Wartezeit muss zwischen 0 und 3600 Sekunden liegen.");
         }
         s.releaseSeconds = Math.round(n);
+      }
+      if (body.strobe !== undefined) {
+        const b = body.strobe || {};
+        const from = Number(b.from), to = Number(b.to);
+        const minHz = Number(b.minHz), maxHz = Number(b.maxHz);
+        if (![from, to].every((n) => Number.isInteger(n) && n >= 0 && n <= 255) || from > to) {
+          throw new ApiError(400, "bad_strobe", "Der DMX-Bereich braucht zwei ganze Werte von 0 bis 255, den kleineren zuerst.");
+        }
+        if (![minHz, maxHz].every((n) => Number.isFinite(n) && n >= 0.2 && n <= 12.5) || minHz > maxHz) {
+          throw new ApiError(400, "bad_strobe", "Die Blitzfrequenz muss zwischen 0,2 und 12,5 Hz liegen, die langsamere zuerst.");
+        }
+        s.strobe = { from, to, minHz, maxHz };
       }
       engine.configChanged();
       return state();

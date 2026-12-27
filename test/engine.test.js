@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { Engine, mix } = require("../src/engine");
+const { Engine, mix, strobeHz } = require("../src/engine");
 const { buildFrame } = require("../src/hue-stream");
 
 test("Dimmer mal Farbe füllt genau 16 Bit", () => {
@@ -32,7 +32,7 @@ test("mehr als 20 Kanäle schickt die Nachricht nicht", () => {
 });
 
 // Attrappen für Empfänger und Stream
-function setup({ patch, mode = "auto", enabled = true, dmx = {} }) {
+function setup({ patch, mode = "auto", enabled = true, dmx = {}, strobe }) {
   const config = {
     rev: 1,
     changed() {},
@@ -45,7 +45,7 @@ function setup({ patch, mode = "auto", enabled = true, dmx = {} }) {
       ] }],
       areaId: "area",
       patch,
-      settings: { enabled, mode, releaseSeconds: 5, fps: 50 },
+      settings: { enabled, mode, releaseSeconds: 5, fps: 50, ...(strobe ? { strobe } : {}) },
     },
   };
   const sacn = {
@@ -91,7 +91,7 @@ test("Dimmer und RGB werden getrennt gepatcht und verrechnet", () => {
   assert.equal(frame.length, 2); // Lampe c fehlt
   assert.deepEqual(frame[0], { id: 0, ...mix(128, 255, 255, 0) });
   assert.deepEqual(frame[1], { id: 1, r: 65535, g: 0, b: 51 * 257 });
-  assert.deepEqual(engine.live.a, [128, 255, 255, 0]);
+  assert.deepEqual(engine.live.a, [128, 255, 255, 0, 0]);
   assert.equal(engine.live.c, undefined);
 });
 
@@ -158,4 +158,126 @@ test("Blinken: im Stream über die Farbwerte, sonst über die Bridge", async () 
   await idle.engine.identify("b");
   assert.deepEqual(idle.identified, ["dev-b"]);
   await assert.rejects(() => idle.engine.identify("gibt-es-nicht"));
+});
+
+test("Shutter reagiert nur im eingestellten DMX-Bereich", () => {
+  const range = { from: 20, to: 120, minHz: 2, maxHz: 12 };
+  assert.equal(strobeHz(0, range), 0);
+  assert.equal(strobeHz(19, range), 0); // knapp darunter: offen
+  assert.equal(strobeHz(20, range), 2); // untere Grenze: langsamster Strobe
+  assert.equal(strobeHz(70, range), 7); // Mitte
+  assert.equal(strobeHz(120, range), 12); // obere Grenze: schnellster Strobe
+  assert.equal(strobeHz(121, range), 0); // darüber wieder offen
+  assert.equal(strobeHz(255, range), 0);
+  assert.equal(strobeHz(50, { from: 50, to: 50, minHz: 1, maxHz: 8 }), 8); // Bereich aus einem Wert
+});
+
+/** Lässt die Engine mit festem Takt laufen und sammelt, ob Lampe 0 leuchtet. */
+function run(engine, stream, ticks, stepMs = 20) {
+  const realNow = Date.now;
+  let now = 5_000_000;
+  Date.now = () => now;
+  const lit = [];
+  try {
+    for (let i = 0; i < ticks; i++) {
+      engine.tick();
+      const frame = stream.frames.at(-1);
+      if (frame) lit.push(frame[0].r > 0);
+      now += stepMs;
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  return lit;
+}
+
+test("Strobe blitzt in der eingestellten Frequenz und beginnt mit einem Blitz", () => {
+  const data = universe(255, 100); // Dimmer voll, Shutter 100
+  const { engine, stream } = setup({
+    patch: { a: { dim: { u: 1, a: 1 }, rgb: null, shutter: { u: 1, a: 2 } } },
+    dmx: { 1: data },
+    strobe: { from: 100, to: 200, minHz: 5, maxHz: 10 }, // Wert 100 -> 5 Hz
+  });
+  const lit = run(engine, stream, 50); // 50 Durchläufe zu 20 ms: eine Sekunde
+  assert.equal(lit[0], true); // erstes Bild ist ein Blitz
+  const flashes = lit.filter((on, i) => on && !lit[i - 1]).length;
+  assert.equal(flashes, 5); // 5 Hz: fünf Blitze pro Sekunde
+  const share = lit.filter(Boolean).length / lit.length;
+  assert.ok(share > 0.4 && share < 0.6, `Leuchtanteil ${share}`);
+  assert.equal(engine.live.a[4], 5); // Frequenz für die Anzeige
+});
+
+test("außerhalb des Bereichs bleibt die Lampe offen, ohne Shutter-Adresse sowieso", () => {
+  const strobe = { from: 100, to: 200, minHz: 5, maxHz: 10 };
+  for (const value of [0, 99, 201, 255]) {
+    const { engine, stream } = setup({
+      patch: { a: { dim: { u: 1, a: 1 }, rgb: null, shutter: { u: 1, a: 2 } } },
+      dmx: { 1: universe(255, value) },
+      strobe,
+    });
+    const lit = run(engine, stream, 30);
+    assert.ok(lit.every(Boolean), `Shutter-Wert ${value} darf nicht blitzen`);
+    assert.equal(engine.live.a[4], 0);
+  }
+  const plain = setup({ patch: { a: { dim: { u: 1, a: 1 }, rgb: null } }, dmx: { 1: universe(255, 150) }, strobe });
+  assert.ok(run(plain.engine, plain.stream, 30).every(Boolean));
+});
+
+test("Lampen am selben Shutter-Kanal blitzen gemeinsam, nur Shutter gepatcht blitzt weiß", () => {
+  const { engine, stream, sacn } = setup({
+    patch: {
+      a: { dim: null, rgb: null, shutter: { u: 3, a: 7 } },
+      b: { dim: null, rgb: { u: 1, a: 1 }, shutter: { u: 3, a: 7 } },
+    },
+    dmx: { 1: universe(0, 0, 255), 3: (() => { const d = new Uint8Array(512); d[6] = 255; return d; })() },
+  });
+  engine.syncUniverses();
+  assert.deepEqual(sacn.universes, [1, 3]); // das Universum des Shutters wird mit abonniert
+  const realNow = Date.now;
+  let now = 7_000_000;
+  Date.now = () => now;
+  try {
+    for (let i = 0; i < 40; i++) {
+      engine.tick();
+      const frame = stream.frames.at(-1);
+      if (frame) {
+        assert.equal(frame[0].r > 0, frame[1].b > 0, "beide Lampen im selben Takt");
+        if (frame[0].r > 0) assert.deepEqual(frame[0], { id: 0, r: 65535, g: 65535, b: 65535 });
+      }
+      now += 20;
+    }
+  } finally {
+    Date.now = realNow;
+  }
+});
+
+test("Frequenz ändern verschiebt den Takt nicht sprunghaft", () => {
+  const data = universe(255, 100);
+  const { engine, stream } = setup({
+    patch: { a: { dim: { u: 1, a: 1 }, rgb: null, shutter: { u: 1, a: 2 } } },
+    dmx: { 1: data },
+    strobe: { from: 100, to: 200, minHz: 2, maxHz: 12 },
+  });
+  const realNow = Date.now;
+  let now = 9_000_000;
+  Date.now = () => now;
+  const lit = [];
+  try {
+    for (let i = 0; i < 200; i++) {
+      data[1] = 100 + Math.floor(i / 2); // Shutter fährt langsam hoch: 2 Hz bis 12 Hz
+      engine.tick();
+      const frame = stream.frames.at(-1);
+      if (frame) lit.push(frame[0].r > 0);
+      now += 20;
+    }
+  } finally {
+    Date.now = realNow;
+  }
+  // Kein Blitz und keine Pause dauert länger als eine halbe Periode der langsamsten Frequenz (250 ms = 13 Bilder).
+  let runLength = 1, longest = 1;
+  for (let i = 1; i < lit.length; i++) {
+    runLength = lit[i] === lit[i - 1] ? runLength + 1 : 1;
+    longest = Math.max(longest, runLength);
+  }
+  assert.ok(longest <= 14, `längste Phase ${longest} Bilder`);
 });
