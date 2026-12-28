@@ -182,6 +182,55 @@ Ob ein Gerät erreichbar ist, zeigt der Punkt vor seinem Namen. An echter
 WLED-Hardware ist diese Ausgabe noch nicht erprobt, nur an einem simulierten
 Gerät.
 
+## Bluetooth-Lampen
+
+sacn2hue steuert einfache Bluetooth-LED-Controller und -Birnen direkt an. Es
+sind die Geräte, die auch die Bibliothek led-ble kennt, auf der die
+Home-Assistant-Integration „LED BLE“ aufbaut. Im Funk melden sie sich als
+`Triones:`, `LEDBLE-`, `LEDBlue-`, `QHM-` oder `Dream~`. Andere
+Bluetooth-Lampen, etwa ELK-BLEDOM oder Govee, sprechen ein anderes Protokoll
+und gehen nicht.
+
+**Voraussetzung:** Der Rechner, auf dem sacn2hue läuft, braucht einen
+Bluetooth-Adapter in Funkreichweite der Lampen. Über ESPHome-Bluetooth-Proxys
+kann sacn2hue nicht senden. Als Home-Assistant-App braucht sacn2hue Zugriff
+auf den Bluetooth-Dienst des Rechners; Home Assistant zeigt diese Berechtigung
+beim Update auf Version 1.7.0 an.
+
+**Einrichten:** Im Abschnitt „Bluetooth-Lampen“ auf „In der Nähe suchen“
+tippen. Nach etwa sechs Sekunden stehen die gefundenen Lampen da; ein Tipp
+fügt eine hinzu. Kennst du die Adresse, kannst du sie auch eintragen. Den
+Namen änderst du direkt in der Liste. Danach patchst du die Lampe oben wie
+eine Hue-Lampe.
+
+**Verhalten:**
+
+- Verbunden wird, sobald sACN anliegt und die Lampe gepatcht ist. Der Aufbau
+  dauert ein paar Sekunden.
+- Die Lampe zeigt eine Farbe für den ganzen Streifen: Dimmer mal RGB.
+- Bluetooth überträgt etwa 20 Werte pro Sekunde. Fades sehen damit gut aus;
+  ein Strobe wird oberhalb von etwa 5 Hz ungleichmäßig.
+- Gibt sacn2hue die Lampen frei, weil das sACN ausbleibt oder die Ausgabe aus
+  ist, trennt es die Verbindung. Die Lampe behält ihre letzte Farbe.
+- Reißt die Verbindung ab, baut sacn2hue sie von selbst wieder auf.
+- „Blinken“ verbindet eine freie Lampe kurz und gibt sie danach wieder frei.
+- Mehr als 8 Lampen gehen nicht; ein Adapter hält nur wenige Verbindungen
+  gleichzeitig.
+
+**Zu beachten:**
+
+- Eine Lampe nimmt nur eine Verbindung an. Solange sacn2hue verbunden ist,
+  erreicht die App des Herstellers sie nicht. Umgekehrt findet sacn2hue eine
+  Lampe nicht, mit der gerade ein Handy verbunden ist.
+- Ist dieselbe Lampe in Home Assistant über „LED BLE“ eingerichtet, teilen
+  sich beide die Verbindung. Das kann gut gehen, führt aber zu Abbrüchen, wenn
+  Home Assistant die Verbindung von sich aus trennt. Am ruhigsten läuft es,
+  wenn du die Lampe dort deaktivierst.
+- Der Weißkanal der Lampe bleibt ungenutzt.
+
+Geprüft ist diese Ausgabe gegen einen nachgebauten Bluetooth-Dienst, noch
+nicht an einer echten Lampe.
+
 ## sACN
 
 - Port 5568, Multicast und Unicast
@@ -286,6 +335,11 @@ Home Assistant enthalten. Die Datei enthält den Schlüssel für die Bridge.
   Seitenleiste oder schalte den direkten Zugriff ein. Erscheint die Meldung
   auch in der Seitenleiste, nennt sie den Absender der Anfrage. Diese Adresse
   hilft bei der Fehlersuche.
+- **Eine Bluetooth-Lampe verbindet sich nicht:** Unter der Lampe steht der
+  Grund. Meist ist sie aus, zu weit weg oder gerade mit einem Handy verbunden.
+  Steht dort „Kein Zugang zum Bluetooth-Dienst“, starte die App einmal neu,
+  damit die neue Berechtigung gilt, und prüfe, ob Home Assistant selbst einen
+  Bluetooth-Adapter kennt (Einstellungen › Geräte & Dienste › Bluetooth).
 - **Kein sACN:** Der Abschnitt „sACN-Eingang“ zeigt, was ankommt. Bleibt er
   leer, sendet das Pult auf einem anderen Universum, in ein anderes Netz oder
   die virtuelle Maschine hängt hinter NAT.

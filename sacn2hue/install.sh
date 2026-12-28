@@ -72,6 +72,13 @@ fi
 # Der Dienst läuft unter einem eigenen Benutzer und muss das Programm lesen können.
 chmod -R a+rX "$APP"
 
+# Bluetooth-Lampen: Mit dem Bluetooth-Dienst darf auf Raspberry Pi OS nur
+# sprechen, wer zur Gruppe bluetooth gehört.
+BLUETOOTH_LINE=""
+if getent group bluetooth >/dev/null 2>&1; then
+  BLUETOOTH_LINE="SupplementaryGroups=bluetooth"
+fi
+
 cat > "$UNIT" <<EOF
 [Unit]
 Description=sacn2hue: sACN auf Philips Hue
@@ -84,6 +91,7 @@ Environment=PORT=$PORT
 Environment=DATA_DIR=/var/lib/sacn2hue
 # Eigener, rechteloser Benutzer; Einstellungen liegen in /var/lib/sacn2hue.
 DynamicUser=yes
+$BLUETOOTH_LINE
 StateDirectory=sacn2hue
 # Erlaubt Port 80 ohne Root-Rechte.
 AmbientCapabilities=CAP_NET_BIND_SERVICE

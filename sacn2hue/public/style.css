@@ -83,7 +83,7 @@ h1 {
   gap: 4px;
   font-size: 15px;
 }
-.signals li { display: grid; grid-template-columns: 12px 2.6rem 1fr; align-items: baseline; gap: 8px; }
+.signals li { display: grid; grid-template-columns: 12px 2.7rem 1fr; align-items: baseline; gap: 8px; }
 .sig-name { font-weight: 600; }
 .sig-text { color: var(--muted); }
 .signals li[data-state="ok"] .sig-text,
@@ -342,6 +342,13 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 .device-split { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 15px; }
 .device-split .select { color: var(--text); }
 .device .field-error { grid-column: 2 / -1; margin: 0; }
+/* Bluetooth-Lampe: Name zum Ändern, darunter was mit der Verbindung ist */
+.device-name .text { width: 100%; max-width: 16rem; }
+.device-name .text + small { margin-top: 3px; }
+.device-state { grid-column: 2 / -1; color: var(--muted); font-size: 14.5px; }
+.device-state:empty { display: none; }
+.device[data-state="error"] .device-state { color: var(--bad); }
+#ble .found { margin: 10px 0 0; }
 #wled .found { margin: 10px 0 0; }
 
 /* -------------------------------------------------------- sACN-Eingang */

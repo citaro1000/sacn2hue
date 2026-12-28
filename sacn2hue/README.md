@@ -5,6 +5,8 @@ Steuert Philips-Hue-Lampen und WLED-Strips per sACN (E1.31) vom Lichtpult.
 - Jede Lampe ist ein Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen
   patchst du getrennt in der Oberfläche.
 - WLED-Strips teilst du in Gruppen, jede Gruppe patchst du wie eine Lampe.
+- Bluetooth-Lampen der Familien Triones, LEDBLE, LEDBlue, QHM und Dream
+  steuert sacn2hue direkt über den Bluetooth-Adapter des Rechners.
 - Projekte merken sich Bereich, Patch und Strobe-Einstellungen.
 - Der Patch lässt sich aus grandMA3 übernehmen (MVR-Export), zugeordnet über
   die Fixture-ID.

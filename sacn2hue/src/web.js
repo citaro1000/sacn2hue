@@ -2,11 +2,13 @@
 // Weboberfläche: liefert die Seite aus und nimmt Änderungen entgegen.
 
 const http = require("http");
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address");
 const { ProjectError } = require("./config");
 const { WledError, newDevice, checkGrouping } = require("./wled");
+const { cleanAddress } = require("./ledble");
 const { ImportError, checkImport, checkFid, sequence, overview, applyImport, listFixtures } = require("./mvr-import");
 
 const MIME = {
@@ -42,7 +44,7 @@ class ApiError extends Error {
  *   Anfragen von ihnen an. Als Home-Assistant-App ist das die Adresse des
  *   Ingress, damit die Oberfläche nur über Home Assistant erreichbar ist.
  */
-function createServer({ config, engine, stream, api, wledApi = null, publicDir, version, allowFrom = [] }) {
+function createServer({ config, engine, stream, api, wledApi = null, ble = null, publicDir, version, allowFrom = [] }) {
   const clients = new Set();
   const refused = new Map(); // Absender -> Zeitpunkt der letzten Protokollzeile
 
@@ -68,6 +70,7 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
         segments: w.segments.length,
         groups: engine.wledGroups(w).length,
       })),
+      ble: d.ble,
       // Szenen der Bridge und die, die nach dem Freigeben ausgelöst wird
       scenes: d.scenes,
       scene: d.scene,
@@ -388,6 +391,56 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       const changed = applyImport(requireImport(), config.data.fids, fixturesIn(body.scope), config.data.patch);
       engine.configChanged();
       return { ...state(), changed };
+    },
+
+    // -------------------------------------------------------- Bluetooth
+
+    // Sucht einige Sekunden lang Lampen in der Nähe.
+    "POST /api/ble/scan": async () => {
+      if (!ble) throw new ApiError(409, "no_ble", "Bluetooth steht hier nicht zur Verfügung.");
+      let found;
+      try {
+        found = await ble.scan(6000);
+      } catch (err) {
+        throw new ApiError(err.code === "busy" ? 409 : 502, err.code || "bluetooth", err.message);
+      }
+      const known = new Set(config.data.ble.map((b) => b.address));
+      return { lamps: found.lamps.filter((l) => !known.has(l.address)), others: found.others };
+    },
+
+    "POST /api/ble/add": async (body) => {
+      const address = cleanAddress(body.address);
+      if (!address) {
+        throw new ApiError(400, "bad_address", "Eine Bluetooth-Adresse sieht so aus: 99:88:77:66:55:EE.");
+      }
+      if (config.data.ble.some((b) => b.address === address)) {
+        throw new ApiError(409, "known_device", "Diese Lampe ist schon eingerichtet.");
+      }
+      if (config.data.ble.length >= 8) {
+        throw new ApiError(409, "too_many", "Mehr als 8 Bluetooth-Lampen gehen nicht. Ein Adapter hält nur wenige Verbindungen gleichzeitig.");
+      }
+      const name = String(body.name || "").replace(/\s+/g, " ").trim().slice(0, 40) || `Lampe ${address.slice(-5)}`;
+      config.data.ble.push({ id: crypto.randomBytes(4).toString("hex"), address, name });
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/ble/update": async (body) => {
+      const device = config.data.ble.find((b) => b.id === body.id);
+      if (!device) throw new ApiError(404, "no_device", "Diese Lampe gibt es nicht mehr.");
+      const name = String(body.name || "").replace(/\s+/g, " ").trim();
+      if (name === "" || name.length > 40) throw new ApiError(400, "bad_name", "Der Name braucht 1 bis 40 Zeichen.");
+      device.name = name;
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/ble/remove": async (body) => {
+      const device = config.data.ble.find((b) => b.id === body.id);
+      if (!device) throw new ApiError(404, "no_device", "Diese Lampe gibt es nicht mehr.");
+      config.data.ble.splice(config.data.ble.indexOf(device), 1);
+      engine.configChanged();
+      return state();
     },
 
     // ------------------------------------------------------------- WLED

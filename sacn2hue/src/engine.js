@@ -43,13 +43,15 @@ class Engine {
   /**
    * @param {object} [parts.wled] Ausgabe an WLED-Geräte (send(device, pixels))
    * @param {object} [parts.wledApi] Zugriff auf WLED-Geräte (probe(ip))
+   * @param {object} [parts.ble] Ausgabe an Bluetooth-Lampen (siehe ble.js)
    */
-  constructor({ config, sacn, stream, api, wled = null, wledApi = null }) {
+  constructor({ config, sacn, stream, api, wled = null, wledApi = null, ble = null }) {
     this.config = config;
     this.sacn = sacn;
     this.stream = stream;
     this.api = api;
     this.wled = wled;
+    this.ble = ble;
     this.wledApi = wledApi;
     // Gerät -> erreichbar? Fehlt der Eintrag, wurde noch nicht nachgesehen.
     this.wledOnline = new Map();
@@ -101,6 +103,16 @@ class Engine {
     return area ? area.channels.filter((ch) => this.isPatched(ch.key)).length : 0;
   }
 
+  // ------------------------------------------------------------ Bluetooth
+
+  get bleDevices() {
+    return this.config.data.ble || [];
+  }
+
+  blePatchedCount() {
+    return this.bleDevices.filter((device) => this.isPatched(`ble:${device.id}`)).length;
+  }
+
   // ---------------------------------------------------------------- WLED
 
   get devices() {
@@ -150,6 +162,14 @@ class Engine {
         kind: "wled",
         title: `WLED: ${device.name}`,
         items: this.wledGroups(device).map((g) => ({ key: g.key, name: g.name, leds: g.stop - g.start })),
+      });
+    }
+    if (this.bleDevices.length) {
+      out.push({
+        id: "ble",
+        kind: "ble",
+        title: "Bluetooth",
+        items: this.bleDevices.map((device) => ({ key: `ble:${device.id}`, name: device.name })),
       });
     }
     return out;
@@ -351,6 +371,17 @@ class Engine {
       if (used) strips.push({ device, pixels, force });
     }
 
+    // Bluetooth-Lampen: eine Farbe je Lampe. Verbunden wird nur, was gepatcht
+    // ist und gerade Farben bekommen soll.
+    const bleColours = [];
+    if (this.ble) {
+      for (const device of this.bleDevices) {
+        const v = evaluate(`ble:${device.id}`);
+        if (!v) continue;
+        bleColours.push([device, Math.round((v.r * v.dim) / 255), Math.round((v.g * v.dim) / 255), Math.round((v.b * v.dim) / 255)]);
+      }
+    }
+
     // Phasen von Kanälen vergessen, die nicht mehr blitzen. Der nächste Strobe
     // dort beginnt dann wieder mit einem Blitz.
     for (const id of this.phases.keys()) {
@@ -387,6 +418,12 @@ class Engine {
         this.wled.send(strip.device, strip.pixels);
         if (sendWled) this.wledSending = true;
       }
+    }
+
+    if (this.ble) {
+      const wanted = new Set(sendWled ? bleColours.map(([device]) => device.id) : []);
+      this.ble.update(this.bleDevices, wanted, now);
+      if (sendWled) for (const [device, r, g, b] of bleColours) this.ble.send(device, r, g, b);
     }
   }
 
@@ -452,7 +489,7 @@ class Engine {
     await this.api.recallScene(d.bridge, d.scene.id);
   }
 
-  /** Sollen WLED-Strips gerade Daten bekommen? */
+  /** Sollen WLED-Strips und Bluetooth-Lampen gerade Daten bekommen? */
   wantWled(now = Date.now()) {
     const s = this.config.data.settings;
     return Boolean(s.enabled) && (s.mode === "always" || this.hasSignal(now));
@@ -460,6 +497,13 @@ class Engine {
 
   /** Lässt eine Lampe oder Gruppe blinken, damit man sie im Raum findet. */
   async identify(key) {
+    const bleDevice = this.bleDevices.find((device) => `ble:${device.id}` === key);
+    if (bleDevice) {
+      if (!this.ble) throw new Error("Bluetooth steht hier nicht zur Verfügung.");
+      // Die Lampe wird dafür verbunden, falls sie es nicht ist.
+      this.ble.identify(bleDevice);
+      return;
+    }
     if (this.devices.some((device) => this.wledGroups(device).some((g) => g.key === key))) {
       // Für die Dauer des Blinkens gehen Daten an den Strip, auch ohne sACN.
       this.identifying.set(key, Date.now() + IDENTIFY_MS);
@@ -518,16 +562,33 @@ class Engine {
         }
       }
     }
+    // Bluetooth erscheint nur, wenn Lampen eingerichtet sind.
+    let ble = null;
+    const bleStates = {};
+    if (this.ble && this.bleDevices.length) {
+      const lamps = this.blePatchedCount();
+      const count = (n) => `${n} ${n === 1 ? "Lampe" : "Lampen"}`;
+      const c = this.ble.counts();
+      if (!d.settings.enabled) ble = { state: "off", text: "Ausgabe ist aus" };
+      else if (lamps === 0) ble = { state: "off", text: "Noch keine Lampe gepatcht" };
+      else if (!this.wantWled(now)) ble = { state: "idle", text: "Wartet auf sACN, Lampen sind frei" };
+      else if (c.ready >= lamps) ble = { state: "ok", text: `Verbunden, ${count(lamps)}` };
+      else if (c.waiting) ble = { state: "error", text: c.ready ? `${c.ready} von ${count(lamps)} verbunden. ${c.firstError}` : c.firstError };
+      else ble = { state: "busy", text: `Verbindet, ${c.ready} von ${count(lamps)} bereit` };
+      for (const device of this.bleDevices) bleStates[device.id] = this.ble.status(device.id);
+    }
+
     const wledOnline = {};
     for (const device of devices) wledOnline[device.id] = this.wledOnline.has(device.id) ? this.wledOnline.get(device.id) : null;
 
-    return { hue, wled, wledOnline, sacn: this.sacn.status(now) };
+    return { hue, wled, wledOnline, ble, bleStates, sacn: this.sacn.status(now) };
   }
 
   async shutdown() {
     clearInterval(this._timer);
     this._timer = null;
     await this.stream.stop();
+    if (this.ble) await this.ble.shutdown();
   }
 }
 

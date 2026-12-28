@@ -12,6 +12,7 @@ const { createServer } = require("./web");
 const api = require("./hue-api");
 const wledApi = require("./wled");
 const { WledOutput } = wledApi;
+const { BleOutput } = require("./ble");
 const { version } = require("../package.json");
 
 const PORT = Number(process.env.PORT) || 8080;
@@ -24,7 +25,10 @@ const config = new Config(DATA_DIR).load();
 const sacn = new SacnReceiver();
 const stream = new HueStream();
 const wled = new WledOutput();
-const engine = new Engine({ config, sacn, stream, api, wled, wledApi });
+// Bluetooth-Lampen. Mit dem Bluetooth-Dienst spricht sacn2hue erst, wenn
+// Lampen eingerichtet sind oder gesucht wird.
+const ble = new BleOutput();
+const engine = new Engine({ config, sacn, stream, api, wled, wledApi, ble });
 
 stream.on("state", (state, message) => {
   console.log(`Hue-Stream: ${state}${message ? " – " + message : ""}`);
@@ -37,7 +41,7 @@ engine.start();
 engine.pollWled();
 setInterval(() => engine.pollWled(), 15000).unref();
 
-const server = createServer({ config, engine, stream, api, wledApi, publicDir: PUBLIC_DIR, version, allowFrom: ALLOW_FROM });
+const server = createServer({ config, engine, stream, api, wledApi, ble, publicDir: PUBLIC_DIR, version, allowFrom: ALLOW_FROM });
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") console.error(`Port ${PORT} ist belegt. Setz PORT auf einen freien Port.`);
   else if (err.code === "EACCES") console.error(`Port ${PORT} darf dieser Benutzer nicht öffnen. Nimm einen Port über 1024.`);

@@ -33,6 +33,8 @@
   let matchFor = "";
   let exportFor = 0; // Import, dessen Fixtures gerade aufgelistet sind
   let scenesShown = ""; // Szenen, die gerade in der Auswahl stehen
+  let bleShown = ""; // Bluetooth-Lampen, die gerade aufgelistet sind
+  let bleRows = new Map(); // Bluetooth-Lampe -> Elemente der Zeile
   let universesHtml = "";
   let refreshing = false;
   let toastTimer = null;
@@ -150,8 +152,8 @@
     out.querySelector(".switch-label").textContent = S.settings.enabled ? "Ausgabe an" : "Ausgabe aus";
 
     // Projekt und Patch gibt es, sobald etwas zum Patchen da sein kann:
-    // eine gekoppelte Bridge oder ein WLED-Gerät.
-    const usable = paired || S.wled.length > 0;
+    // eine gekoppelte Bridge, ein WLED-Gerät oder eine Bluetooth-Lampe.
+    const usable = paired || S.wled.length > 0 || S.ble.length > 0;
     $("pairing").hidden = paired;
     $("project").hidden = !usable;
     $("patch").hidden = !usable;
@@ -197,6 +199,7 @@
     renderScope();
     renderMatch();
     renderDevices();
+    renderBle();
     renderScene();
 
     // Verhalten ohne Signal
@@ -582,6 +585,52 @@
     return li;
   }
 
+  /** Liste der Bluetooth-Lampen. */
+  function renderBle() {
+    const signature = JSON.stringify(S.ble);
+    if (signature === bleShown) return;
+    // Nicht neu aufbauen, während jemand einen Namen tippt.
+    if ($("ble-list").contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    bleShown = signature;
+    bleRows = new Map();
+    $("ble-list").replaceChildren(
+      ...S.ble.map((device) => {
+        const li = el("li", "device");
+        const led = el("span", "led");
+        led.setAttribute("aria-hidden", "true");
+
+        const name = el("span", "device-name");
+        const input = el("input", "text");
+        input.type = "text";
+        input.maxLength = 40;
+        input.autocomplete = "off";
+        input.value = device.name;
+        input.setAttribute("aria-label", `Name der Lampe ${device.address}`);
+        const sub = el("small");
+        sub.textContent = device.address;
+        name.append(input, sub);
+        input.addEventListener("change", async () => {
+          input.blur(); // gibt die Liste zum Neuaufbau frei
+          if (!(await change("/api/ble/update", { id: device.id, name: input.value }))) input.value = device.name;
+        });
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") input.blur();
+        });
+
+        const remove = el("button", "btn quiet");
+        remove.type = "button";
+        remove.textContent = "Entfernen";
+        remove.setAttribute("aria-label", `${device.name} entfernen`);
+        twoStep(remove, "Wirklich entfernen?", () => change("/api/ble/remove", { id: device.id }, remove));
+
+        const state = el("span", "device-state");
+        li.append(led, name, remove, state);
+        bleRows.set(device.id, { li, state });
+        return li;
+      })
+    );
+  }
+
   function setField(field, addr, placeholder) {
     field.input.placeholder = placeholder;
     // Nicht überschreiben, was gerade getippt wird oder noch falsch im Feld steht.
@@ -711,6 +760,14 @@
     const wled = S.status.wled;
     $("sig-wled").hidden = !wled;
     if (wled) setSignal($("sig-wled"), wled.state, wled.text);
+    const ble = S.status.ble;
+    $("sig-ble").hidden = !ble;
+    if (ble) setSignal($("sig-ble"), ble.state, ble.text);
+    for (const [id, row] of bleRows) {
+      const s = (S.status.bleStates || {})[id] || { state: "off", text: "" };
+      row.li.dataset.state = s.state;
+      if (row.state.textContent !== s.text) row.state.textContent = s.text;
+    }
     for (const [id, led] of deviceLeds) {
       const online = (S.status.wledOnline || {})[id];
       led.parentElement.dataset.state = online === true ? "ok" : online === false ? "error" : "off";
@@ -991,6 +1048,61 @@
     }
     button.disabled = false;
     button.textContent = "Im Netzwerk suchen";
+  });
+
+  // ------------------------------------------------------------- Bluetooth
+
+  async function addBle(address, name) {
+    const msg = $("ble-msg");
+    msg.textContent = "";
+    if (!address) {
+      msg.textContent = "Trag zuerst die Bluetooth-Adresse der Lampe ein, oder such in der Nähe.";
+      $("ble-address").focus();
+      return;
+    }
+    try {
+      apply(await call("/api/ble/add", { address, name }));
+      $("ble-address").value = "";
+      $("ble-found").replaceChildren();
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+  }
+
+  $("ble-add").addEventListener("click", () => addBle($("ble-address").value.trim()));
+  $("ble-address").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") addBle($("ble-address").value.trim());
+  });
+
+  $("ble-scan").addEventListener("click", async () => {
+    const button = $("ble-scan");
+    const found = $("ble-found");
+    button.disabled = true;
+    button.textContent = "Suche läuft …";
+    $("ble-msg").textContent = "";
+    found.replaceChildren();
+    try {
+      const { lamps, others } = await call("/api/ble/scan", {});
+      if (lamps.length === 0) {
+        const p = el("p", "hint");
+        p.textContent =
+          "Keine neue Lampe gefunden. Ist sie eingeschaltet und nicht gerade mit einer App oder Fernbedienung verbunden?" +
+          (others ? ` In Reichweite ${others === 1 ? "ist ein anderes Bluetooth-Gerät" : `sind ${others} andere Bluetooth-Geräte`}.` : "");
+        found.append(p);
+      }
+      for (const lamp of lamps) {
+        const pick = el("button", "btn");
+        pick.type = "button";
+        pick.textContent = `${lamp.name} hinzufügen`;
+        pick.title = lamp.rssi === null ? lamp.address : `${lamp.address}, Empfang ${lamp.rssi} dBm`;
+        pick.addEventListener("click", () => addBle(lamp.address, lamp.name));
+        found.append(pick);
+      }
+    } catch (err) {
+      $("ble-msg").textContent = err.message;
+    }
+    button.disabled = false;
+    button.textContent = "In der Nähe suchen";
   });
 
   // -------------------------------------------------------------- Projekte

@@ -22,6 +22,7 @@
         <li id="sig-sacn" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">sACN</span> <span class="sig-text">Lade …</span></li>
         <li id="sig-hue" data-state="off"><span class="led" aria-hidden="true"></span><span class="sig-name">Hue</span> <span class="sig-text">Lade …</span></li>
         <li id="sig-wled" data-state="off" hidden><span class="led" aria-hidden="true"></span><span class="sig-name">WLED</span> <span class="sig-text"></span></li>
+        <li id="sig-ble" data-state="off" hidden><span class="led" aria-hidden="true"></span><span class="sig-name">BLE</span> <span class="sig-text"></span></li>
       </ul>
     </div>
   </header>
@@ -216,6 +217,23 @@
       </div>
       <div id="wled-found" class="found"></div>
       <p id="wled-msg" class="field-error" aria-live="polite"></p>
+    </section>
+
+    <section id="ble">
+      <h2>Bluetooth-Lampen</h2>
+      <p class="hint">
+        LED-Controller und Birnen, die sich per Bluetooth als Triones, LEDBLE, LEDBlue, QHM oder
+        Dream melden. Jede Lampe patchst du oben wie eine Hue-Lampe. Sie zeigt eine Farbe für den
+        ganzen Streifen und bekommt etwa 20 Werte pro Sekunde.
+      </p>
+      <ul id="ble-list" class="devices"></ul>
+      <div class="row">
+        <button id="ble-scan" class="btn primary" type="button">In der Nähe suchen</button>
+        <input id="ble-address" class="text" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="99:88:77:66:55:EE" aria-label="Bluetooth-Adresse der Lampe">
+        <button id="ble-add" class="btn" type="button">Per Adresse hinzufügen</button>
+      </div>
+      <div id="ble-found" class="found"></div>
+      <p id="ble-msg" class="field-error" aria-live="polite"></p>
     </section>
 
     <section id="sacn">

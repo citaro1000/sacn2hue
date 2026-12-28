@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.7.0
+
+- Bluetooth-Lampen als dritte Ausgabe: LED-Controller und Birnen, die auch die Bibliothek led-ble kennt (Triones, LEDBLE, LEDBlue, QHM, Dream). In der Nähe suchen, hinzufügen und wie eine Hue-Lampe patchen, mit Dimmer, RGB und Shutter.
+- Die App braucht dafür Zugriff auf den Bluetooth-Dienst des Rechners (D-Bus). Home Assistant zeigt die neue Berechtigung beim Update an.
+- Auf dem Pi: `sudo ./install.sh` noch einmal ausführen, damit der Dienst Bluetooth benutzen darf.
+
 ## 1.6.0
 
 - Szene nach dem Freigeben: Gibt sacn2hue die Hue-Lampen frei, weil das sACN ausbleibt oder die Ausgabe ausgeschaltet wird, löst es danach eine Szene der Bridge aus. Die Szene wählst du unter „Wenn kein sACN anliegt“; sie gehört zum Projekt.

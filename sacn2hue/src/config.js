@@ -21,6 +21,9 @@ const DEFAULTS = {
   // Gelten wie die Bridge für alle Projekte.
   wled: [],
 
+  // Bluetooth-Lampen: { id, address, name }. Gelten ebenfalls für alle Projekte.
+  ble: [],
+
   // Projekte: { id, name, areaId, patch, strobe, fids, mvr, scene }. Eines ist immer gewählt.
   projects: [],
   projectId: null,
@@ -138,6 +141,9 @@ class Config {
       w.grouping = { mode: "all", size: 10, ...(w.grouping || {}) };
     }
     d.scenes = (Array.isArray(d.scenes) ? d.scenes : []).map(cleanScene).filter(Boolean);
+    d.ble = (Array.isArray(d.ble) ? d.ble : [])
+      .filter((b) => b && typeof b.id === "string" && typeof b.address === "string")
+      .map((b) => ({ id: b.id, address: b.address, name: String(b.name || "Bluetooth-Lampe") }));
     if (!Array.isArray(d.projects)) d.projects = [];
     d.projects = d.projects.filter((p) => p && typeof p === "object" && typeof p.id === "string");
     for (const p of d.projects) {

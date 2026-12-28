@@ -1,8 +1,8 @@
 # sacn2hue als Home-Assistant-App (früher: Add-on).
 name: sacn2hue
-version: "1.6.0"
+version: "1.7.0"
 slug: sacn2hue
-description: Steuert Philips-Hue-Lampen und WLED-Strips per sACN vom Lichtpult. Mit Oberfläche zum Patchen.
+description: Steuert Philips-Hue-Lampen, WLED-Strips und Bluetooth-Lampen per sACN vom Lichtpult. Mit Oberfläche zum Patchen.
 url: https://github.com/citaro1000/sacn2hue
 arch:
   - aarch64
@@ -11,6 +11,9 @@ init: false
 # Das Netz des Rechners statt eines Docker-Netzes: nötig, damit sACN per
 # Multicast ankommt.
 host_network: true
+# Zugriff auf den D-Bus des Rechners: Darüber spricht sacn2hue mit dem
+# Bluetooth-Dienst (BlueZ), um Bluetooth-Lampen anzusteuern.
+host_dbus: true
 # Die Oberfläche erscheint in Home Assistant. Die Anmeldung übernimmt Home Assistant.
 ingress: true
 ingress_port: 5569
