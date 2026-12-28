@@ -68,6 +68,9 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
         segments: w.segments.length,
         groups: engine.wledGroups(w).length,
       })),
+      // Szenen der Bridge und die, die nach dem Freigeben ausgelöst wird
+      scenes: d.scenes,
+      scene: d.scene,
       projects: d.projects.map((p) => ({ id: p.id, name: p.name })),
       projectId: d.projectId,
       areaId: d.areaId,
@@ -124,6 +127,15 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
 
   async function loadAreas() {
     engine.setAreas(await api.getAreas(config.data.bridge));
+    // Die Szenen gleich mitlesen. Scheitert das, bleibt die bisherige Liste.
+    try {
+      await loadScenes();
+    } catch (_) {}
+  }
+
+  async function loadScenes() {
+    config.data.scenes = await api.getScenes(config.data.bridge);
+    config.changed();
   }
 
   /**
@@ -141,6 +153,7 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       }
       throw err;
     }
+    engine.sceneNote = null;
     // Ein Projekt kann auf einen Bereich zeigen, den es auf der Bridge nicht mehr gibt.
     if (d.areas.length && !d.areas.some((a) => a.id === d.areaId)) d.areaId = d.areas[0].id;
     engine.configChanged({ restart: d.areaId !== before });
@@ -201,6 +214,9 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       config.data.bridge = null;
       config.data.areas = [];
       config.data.areaId = null;
+      config.data.scenes = [];
+      config.data.scene = null;
+      engine.sceneNote = null;
       engine.configChanged();
       config.saveNow();
       return state();
@@ -224,6 +240,44 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       config.data.areaId = body.id;
       engine.configChanged({ restart: true });
       return state();
+    },
+
+    // ---------------------------------------------- Szene nach dem Freigeben
+
+    "POST /api/scenes/refresh": async () => {
+      requireBridge();
+      try {
+        await loadScenes();
+      } catch (err) {
+        throw hueFailure(err);
+      }
+      return state();
+    },
+
+    // Szene wählen; ohne id wird keine ausgelöst.
+    "POST /api/scene": async (body) => {
+      requireBridge();
+      if (body.id === null || body.id === undefined || body.id === "") {
+        config.data.scene = null;
+      } else {
+        const scene = config.data.scenes.find((s) => s.id === body.id);
+        if (!scene) throw new ApiError(400, "bad_scene", "Diese Szene gibt es auf der Bridge nicht. Lies die Szenen neu ein.");
+        config.data.scene = { id: scene.id, name: scene.name, group: scene.group };
+      }
+      engine.sceneNote = null;
+      engine.configChanged();
+      return state();
+    },
+
+    // Die gewählte Szene sofort auslösen, zum Ausprobieren.
+    "POST /api/scene/test": async () => {
+      requireBridge();
+      try {
+        await engine.recallScene();
+      } catch (err) {
+        throw err.code ? hueFailure(err) : new ApiError(409, "scene", err.message);
+      }
+      return { ok: true };
     },
 
     "POST /api/project/select": async (body) => projectChange(() => config.selectProject(String(body.id))),

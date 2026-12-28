@@ -8,6 +8,8 @@ Steuert Philips-Hue-Lampen und WLED-Strips per sACN (E1.31) vom Lichtpult.
 - Projekte merken sich Bereich, Patch und Strobe-Einstellungen.
 - Der Patch lässt sich aus grandMA3 übernehmen (MVR-Export), zugeordnet über
   die Fixture-ID.
+- Nach dem Freigeben der Lampen kann eine Szene der Hue Bridge ausgelöst
+  werden.
 - Strobe über den Shutter-Kanal, mit einstellbarem DMX-Bereich.
 - Ohne sACN gibt die App die Lampen wieder an Home Assistant und die Hue-App frei.
 

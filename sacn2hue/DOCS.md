@@ -17,8 +17,8 @@ sacn2hue die Bridge nicht mehr und du musst neu koppeln.
 
 ## Projekte
 
-Ein Projekt merkt sich den Entertainment-Bereich, den Patch und die
-Strobe-Einstellungen. So hältst du zum Beispiel verschiedene Shows oder Räume
+Ein Projekt merkt sich den Entertainment-Bereich, den Patch, die Fixture-IDs
+aus grandMA3, die Strobe-Einstellungen und die Szene nach dem Freigeben. So hältst du zum Beispiel verschiedene Shows oder Räume
 auseinander.
 
 - **Wechseln:** Projekt in der Auswahl wählen. Der neue Patch gilt sofort, auch
@@ -33,8 +33,9 @@ Gespeichert wird von selbst: Jede Änderung landet sofort im gewählten Projekt.
 Willst du etwas ausprobieren, ohne den Stand zu verlieren, leg vorher eine
 Kopie an.
 
-Kopplung der Bridge, der Schalter „Ausgabe“ und das Verhalten ohne sACN gelten
-für alle Projekte gemeinsam.
+Kopplung der Bridge, der Schalter „Ausgabe“, die WLED-Geräte und die Wahl
+zwischen „Lampen freigeben“ und „Letzten Wert halten“ gelten für alle Projekte
+gemeinsam.
 
 ## Patchen
 
@@ -203,6 +204,36 @@ Universum sendet als gepatcht.
 - **Letzten Wert halten:** Der Stream läuft dauerhaft.
 
 Der Schalter „Ausgabe“ oben rechts beendet den Stream sofort.
+
+### Szene nach dem Freigeben
+
+Gibt sacn2hue die Hue-Lampen frei, kann es danach eine Szene der Bridge
+auslösen, zum Beispiel das Saallicht. Du wählst sie unter „Wenn kein sACN
+anliegt“. Die Szenen stehen dort unter ihrem Raum oder ihrer Zone; „Szenen neu
+einlesen“ holt den aktuellen Stand von der Bridge.
+
+Ausgelöst wird die Szene,
+
+- wenn das sACN ausbleibt und die Wartezeit abgelaufen ist,
+- wenn du die Ausgabe ausschaltest,
+
+jeweils etwa eine Sekunde nach dem Ende des Streams und nur, wenn der Stream
+die Lampen vorher wirklich hatte. Kommt das sACN in dieser Sekunde zurück,
+entfällt die Szene.
+
+Nicht ausgelöst wird sie, wenn die App beendet oder neu gestartet wird, wenn
+du Bereich oder Projekt wechselst, die Bridge trennst oder der Patch leer ist.
+So geht kein Licht an, nur weil Home Assistant die App aktualisiert.
+
+- Eine Szene schaltet nur die Lampen ihres Raums oder ihrer Zone. Liegen die
+  Lampen des Entertainment-Bereichs in mehreren Räumen, leg in der Hue-App
+  eine Zone mit allen Lampen und dort eine Szene an.
+- „Jetzt auslösen“ probiert die Szene aus. Das geht nur, solange kein Stream
+  läuft.
+- Die Szene gehört zum Projekt. Ein neues Projekt übernimmt sie vom aktuellen.
+- Mit „Letzten Wert halten“ gibt sacn2hue die Lampen nur frei, wenn du die
+  Ausgabe ausschaltest.
+- WLED-Strips betrifft das nicht.
 
 ## In Home Assistant
 

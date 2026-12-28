@@ -56,6 +56,9 @@ async function refreshAreas(attempt = 1) {
   if (!d.bridge) return;
   try {
     engine.setAreas(await api.getAreas(d.bridge));
+    // Szenen für die Auswahl „Szene nach dem Freigeben“
+    d.scenes = await api.getScenes(d.bridge);
+    config.changed();
   } catch (err) {
     if (err.code === "unauthorized" || attempt >= 6) return;
     setTimeout(() => refreshAreas(attempt + 1), 10000).unref();

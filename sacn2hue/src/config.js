@@ -14,11 +14,14 @@ const DEFAULTS = {
   // damit der Stream nach einem Neustart auch ohne erneute Abfrage starten kann.
   areas: [],
 
+  // Zuletzt von der Bridge gelesene Szenen: { id, name, group }
+  scenes: [],
+
   // WLED-Geräte: { id, ip, name, count, udpPort, version, segments, grouping }.
   // Gelten wie die Bridge für alle Projekte.
   wled: [],
 
-  // Projekte: { id, name, areaId, patch, strobe, fids, mvr }. Eines ist immer gewählt.
+  // Projekte: { id, name, areaId, patch, strobe, fids, mvr, scene }. Eines ist immer gewählt.
   projects: [],
   projectId: null,
 
@@ -31,6 +34,9 @@ const DEFAULTS = {
   fids: {},
   // Aus grandMA3 importierter Patch, siehe mvr-import.js. null: keiner geladen.
   mvr: null,
+  // Szene der Bridge, die nach dem Freigeben der Lampen ausgelöst wird:
+  // { id, name, group } oder null
+  scene: null,
 
   settings: {
     enabled: true,
@@ -54,6 +60,12 @@ const MAX_PROJECTS = 100;
 const MAX_NAME_LENGTH = 60;
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
+
+/** Bringt eine gespeicherte Szene in Form; null, wenn sie unbrauchbar ist. */
+function cleanScene(scene) {
+  if (!scene || typeof scene !== "object" || typeof scene.id !== "string" || scene.id === "") return null;
+  return { id: scene.id, name: String(scene.name || "Szene"), group: String(scene.group || "") };
+}
 
 class ProjectError extends Error {
   constructor(code, message) {
@@ -125,6 +137,7 @@ class Config {
       w.segments = Array.isArray(w.segments) ? w.segments : [];
       w.grouping = { mode: "all", size: 10, ...(w.grouping || {}) };
     }
+    d.scenes = (Array.isArray(d.scenes) ? d.scenes : []).map(cleanScene).filter(Boolean);
     if (!Array.isArray(d.projects)) d.projects = [];
     d.projects = d.projects.filter((p) => p && typeof p === "object" && typeof p.id === "string");
     for (const p of d.projects) {
@@ -134,6 +147,7 @@ class Config {
       p.strobe = { ...DEFAULTS.settings.strobe, ...(p.strobe || {}) };
       p.fids = p.fids && typeof p.fids === "object" ? p.fids : {};
       p.mvr = validStored(p.mvr) ? p.mvr : null;
+      p.scene = cleanScene(p.scene);
     }
     if (d.projects.length === 0) {
       d.projects.push({
@@ -144,6 +158,7 @@ class Config {
         strobe: d.settings.strobe,
         fids: {},
         mvr: null,
+        scene: null,
       });
     }
     if (!d.projects.some((p) => p.id === d.projectId)) d.projectId = d.projects[0].id;
@@ -163,6 +178,7 @@ class Config {
     d.settings.strobe = project.strobe;
     d.fids = project.fids;
     d.mvr = project.mvr;
+    d.scene = project.scene;
   }
 
   /** Trägt den Arbeitsstand ins gewählte Projekt zurück. */
@@ -174,6 +190,7 @@ class Config {
     project.strobe = d.settings.strobe;
     project.fids = d.fids;
     project.mvr = d.mvr;
+    project.scene = d.scene;
   }
 
   _checkName(name, exceptId) {
@@ -205,7 +222,8 @@ class Config {
    * Legt ein Projekt an und wechselt dorthin.
    * @param {boolean} copy true: Bereich, Patch, Strobe, Fixture-IDs und den
    *   Import aus grandMA3 des aktuellen Projekts übernehmen. false: leerer
-   *   Patch ohne Fixture-IDs, Bereich und Strobe-Einstellungen bleiben.
+   *   Patch ohne Fixture-IDs. Bereich, Strobe-Einstellungen und die Szene nach
+   *   dem Freigeben bleiben in beiden Fällen.
    */
   createProject(name, copy) {
     if (this.data.projects.length >= MAX_PROJECTS) {
@@ -222,6 +240,7 @@ class Config {
       strobe: clone(current.strobe),
       fids: copy ? clone(current.fids) : {},
       mvr: copy ? clone(current.mvr) : null,
+      scene: clone(current.scene),
     };
     this.data.projects.push(project);
     this._useProject(project);
@@ -278,4 +297,4 @@ class Config {
   }
 }
 
-module.exports = { Config, DEFAULTS, ProjectError };
+module.exports = { Config, DEFAULTS, ProjectError, cleanScene };

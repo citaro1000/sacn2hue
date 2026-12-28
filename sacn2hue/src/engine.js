@@ -10,6 +10,9 @@ const IDENTIFY_BLINK_MS = 300;
 // Anteil einer Blitzperiode, in dem die Lampe leuchtet.
 const STROBE_DUTY = 0.5;
 const DARK = Object.freeze({ dim: 0, r: 0, g: 0, b: 0 });
+// Pause zwischen dem Ende des Streams und dem Auslösen der Szene, damit die
+// Bridge die Lampen erst vollständig freigibt.
+const SCENE_DELAY_MS = 1000;
 
 /**
  * Rechnet 8-Bit-Dimmer und 8-Bit-RGB in die 16-Bit-Werte der Bridge um.
@@ -61,6 +64,13 @@ class Engine {
     this._lastTick = 0;
     this._timer = null;
     this._fps = 0;
+    // Hat der laufende Stream die Lampen tatsächlich übernommen?
+    this._streamed = false;
+    // Zähler der Freigaben; eine neuere macht das Auslösen einer älteren hinfällig.
+    this._release = 0;
+    this.sceneDelayMs = SCENE_DELAY_MS;
+    // Ergebnis des letzten Auslösens nach einer Freigabe: { ok, text } oder null
+    this.sceneNote = null;
   }
 
   start() {
@@ -351,11 +361,18 @@ class Engine {
     if (signal) this.lastSignal = now;
     this.live = live;
 
+    if (this.stream.state === "streaming") this._streamed = true;
     const want = this.wantStream(now);
     if (want && !this.stream.wanted) {
+      this._streamed = false;
+      this._release += 1; // eine noch ausstehende Szene entfällt
+      this.sceneNote = null;
       this.stream.start(this.config.data.bridge, area.id);
     } else if (!want && this.stream.wanted) {
-      this.stream.stop();
+      const scene = this._streamed && this.releaseScene();
+      this._streamed = false;
+      const stopping = this.stream.stop();
+      if (scene) this._recallAfter(stopping, scene);
     }
 
     if (frame.length) this.stream.send(frame);
@@ -388,6 +405,51 @@ class Engine {
     if (!d.settings.enabled || !d.bridge || !this.area) return false;
     if (this.patchedCount() === 0) return false;
     return d.settings.mode === "always" || this.hasSignal(now);
+  }
+
+  /**
+   * Die Szene, die jetzt nach dem Freigeben dran wäre, oder null. Ausgelöst
+   * wird nur, wenn sacn2hue die Lampen absichtlich freigibt: weil das Signal
+   * ausbleibt oder die Ausgabe ausgeschaltet wurde. Nicht, wenn Bridge, Bereich
+   * oder Patch fehlen, und nicht bei einem Neuaufbau des Streams.
+   */
+  releaseScene() {
+    const d = this.config.data;
+    if (!d.scene || !d.bridge || !this.area) return null;
+    if (d.settings.enabled && this.patchedCount() === 0) return null;
+    return d.scene;
+  }
+
+  /** Löst die Szene aus, sobald der Stream abgemeldet ist. */
+  _recallAfter(stopping, scene) {
+    const run = ++this._release;
+    const bridge = this.config.data.bridge;
+    Promise.resolve(stopping)
+      .then(() => new Promise((resolve) => setTimeout(resolve, this.sceneDelayMs)))
+      .then(async () => {
+        // Läuft inzwischen wieder ein Stream, gehören die Lampen dem Pult.
+        if (run !== this._release || this.stream.wanted) return;
+        try {
+          await this.api.recallScene(bridge, scene.id);
+          this.sceneNote = { ok: true, text: `Szene „${scene.name}“ ausgelöst` };
+          console.log(`Lampen freigegeben, Szene „${scene.name}“ ausgelöst.`);
+        } catch (err) {
+          this.sceneNote = { ok: false, text: `Szene „${scene.name}“ ließ sich nicht auslösen: ${err.message}` };
+          console.log(this.sceneNote.text);
+        }
+      })
+      .catch(() => {});
+  }
+
+  /** Löst die gewählte Szene sofort aus, zum Ausprobieren. */
+  async recallScene() {
+    const d = this.config.data;
+    if (!d.bridge) throw new Error("Es ist keine Bridge gekoppelt.");
+    if (!d.scene) throw new Error("Wähl zuerst eine Szene.");
+    if (this.stream.wanted) {
+      throw new Error("Solange der Stream läuft, steuert das Pult die Lampen. Schalt die Ausgabe aus oder nimm das sACN weg.");
+    }
+    await this.api.recallScene(d.bridge, d.scene.id);
   }
 
   /** Sollen WLED-Strips gerade Daten bekommen? */
@@ -429,6 +491,12 @@ class Engine {
     } else if (this.stream.state === "starting") hue = { state: "busy", text: "Stream wird aufgebaut" };
     else if (this.stream.state === "error") hue = { state: "error", text: this.stream.message };
     else hue = { state: "idle", text: "Wartet auf sACN, Lampen sind frei" };
+    // Nach einer Freigabe: Was aus der Szene wurde, steht dabei.
+    if (this.sceneNote && d.bridge && (hue.state === "idle" || hue.text === "Ausgabe ist aus")) {
+      hue = this.sceneNote.ok
+        ? { state: hue.state, text: `${hue.text.split(",")[0]}, ${this.sceneNote.text}` }
+        : { state: "error", text: this.sceneNote.text };
+    }
 
     // WLED erscheint nur, wenn Geräte eingerichtet sind.
     let wled = null;

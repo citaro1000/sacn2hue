@@ -158,6 +158,37 @@ async function getAreaStatus(bridge, areaId) {
   return data[0] ? data[0].status : null;
 }
 
+/**
+ * Liest die Szenen der Bridge samt dem Raum oder der Zone, zu der sie gehören.
+ * @returns {Promise<{id:string,name:string,group:string}[]>} sortiert nach Raum und Name
+ */
+async function getScenes(bridge) {
+  const [scenes, rooms, zones] = await Promise.all([
+    clip(bridge, "GET", "scene"),
+    clip(bridge, "GET", "room"),
+    clip(bridge, "GET", "zone"),
+  ]);
+  return mapScenes(scenes, rooms, zones);
+}
+
+/** Bringt die Antworten der Bridge in die Form der Szenenauswahl. */
+function mapScenes(scenes, rooms, zones) {
+  const groupName = new Map([...rooms, ...zones].map((g) => [g.id, (g.metadata && g.metadata.name) || ""]));
+  return scenes
+    .filter((s) => s && typeof s.id === "string")
+    .map((s) => ({
+      id: s.id,
+      name: (s.metadata && s.metadata.name) || "Szene",
+      group: (s.group && groupName.get(s.group.rid)) || "",
+    }))
+    .sort((a, b) => a.group.localeCompare(b.group, "de") || a.name.localeCompare(b.name, "de"));
+}
+
+/** Löst eine Szene aus, so wie ein Tipp darauf in der Hue-App. */
+function recallScene(bridge, sceneId) {
+  return clip(bridge, "PUT", `scene/${encodeURIComponent(sceneId)}`, { recall: { action: "active" } });
+}
+
 function startStream(bridge, areaId) {
   return clip(bridge, "PUT", `entertainment_configuration/${areaId}`, { action: "start" });
 }
@@ -209,6 +240,9 @@ module.exports = {
   probe,
   pair,
   getAreas,
+  getScenes,
+  mapScenes,
+  recallScene,
   getAreaStatus,
   startStream,
   stopStream,

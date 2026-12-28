@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.6.0
+
+- Szene nach dem Freigeben: Gibt sacn2hue die Hue-Lampen frei, weil das sACN ausbleibt oder die Ausgabe ausgeschaltet wird, löst es danach eine Szene der Bridge aus. Die Szene wählst du unter „Wenn kein sACN anliegt“; sie gehört zum Projekt.
+- Neues Aussehen: schwarze Seite, weiße Schrift.
+
 ## 1.5.0
 
 - Patch aus grandMA3 übernehmen: MVR-Datei aus dem Patch-Export laden, jedem Gerät seine Fixture-ID geben, Adressen mit einem Knopf in den Patch übertragen.

@@ -75,6 +75,25 @@ function makeArea(n, name, lampIndexes) {
 }
 const areas = [makeArea(1, "Bühne", [0, 1, 2, 3]), makeArea(2, "Bar", [4, 5])];
 
+// Räume und Szenen, wie die Hue-App sie anlegt
+const rooms = [
+  { id: uuid(400), type: "room", metadata: { name: "Bühne", archetype: "other" } },
+  { id: uuid(401), type: "room", metadata: { name: "Bar", archetype: "bar" } },
+];
+const zones = [{ id: uuid(410), type: "zone", metadata: { name: "Ganzes Haus", archetype: "home" } }];
+const scenes = [
+  ["Saallicht", 400],
+  ["Putzlicht", 400],
+  ["Gedimmt", 401],
+  ["Alles aus", 410],
+].map(([name, group], i) => ({
+  id: uuid(500 + i),
+  type: "scene",
+  metadata: { name },
+  group: { rid: uuid(group), rtype: group === 410 ? "zone" : "room" },
+  status: { active: "inactive" },
+}));
+
 // ------------------------------------------------------------ DTLS-Empfang
 
 let dtlsServer = null;
@@ -208,7 +227,7 @@ const server = https.createServer(certificate(), (req, res) => {
     const [type, id] = url.slice(base.length).split("/");
 
     if (req.method === "GET") {
-      const all = { entertainment_configuration: areas, entertainment: services, device: devices }[type];
+      const all = { entertainment_configuration: areas, entertainment: services, device: devices, scene: scenes, room: rooms, zone: zones }[type];
       if (!all) return reply(res, 404, { errors: [{ description: "not found" }], data: [] });
       return reply(res, 200, { errors: [], data: id ? all.filter((x) => x.id === id) : all });
     }
@@ -228,6 +247,16 @@ const server = https.createServer(certificate(), (req, res) => {
         stopDtls();
         console.log(`Stream abgemeldet für „${area.metadata.name}“. Lampen sind wieder frei.`);
       }
+      return reply(res, 200, { errors: [], data: [{ rid: id, rtype: type }] });
+    }
+    if (req.method === "PUT" && type === "scene") {
+      const scene = scenes.find((s) => s.id === id);
+      if (!scene) return reply(res, 404, { errors: [{ description: "not found" }], data: [] });
+      if (!body.recall || !["active", "dynamic_palette", "static"].includes(body.recall.action)) {
+        return reply(res, 400, { errors: [{ description: "error: 'json-schema validation', keyword: 'enum'" }], data: [] });
+      }
+      const streaming = areas.some((a) => a.status === "active");
+      console.log(`Szene ausgelöst: ${scene.metadata.name}${streaming ? " (während ein Stream läuft)" : ""}`);
       return reply(res, 200, { errors: [], data: [{ rid: id, rtype: type }] });
     }
     if (req.method === "PUT" && type === "device" && body.identify) {

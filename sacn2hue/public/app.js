@@ -32,6 +32,7 @@
   let matchRows = new Map(); // Lampenschlüssel -> Zeile im Abgleich mit grandMA3
   let matchFor = "";
   let exportFor = 0; // Import, dessen Fixtures gerade aufgelistet sind
+  let scenesShown = ""; // Szenen, die gerade in der Auswahl stehen
   let universesHtml = "";
   let refreshing = false;
   let toastTimer = null;
@@ -196,6 +197,7 @@
     renderScope();
     renderMatch();
     renderDevices();
+    renderScene();
 
     // Verhalten ohne Signal
     $("mode-auto").checked = S.settings.mode === "auto";
@@ -272,6 +274,43 @@
       $(wrap).hidden = groups.length < 2;
       if (groups.length < 2) select.value = "all";
     }
+  }
+
+  /** Auswahl der Szene, die die Bridge nach dem Freigeben der Lampen zeigt. */
+  function renderScene() {
+    $("scene-box").hidden = !S.bridge;
+    if (!S.bridge) return;
+    const select = $("scene");
+    const chosen = S.scene;
+    const known = Boolean(chosen) && S.scenes.some((s) => s.id === chosen.id);
+    const signature = JSON.stringify([S.scenes, chosen && !known ? chosen : null]);
+    // Nicht neu aufbauen, solange die Auswahl offen ist.
+    if (signature !== scenesShown && document.activeElement !== select) {
+      scenesShown = signature;
+      const option = (value, text) => {
+        const o = el("option");
+        o.value = value;
+        o.textContent = text;
+        return o;
+      };
+      const nodes = [option("", "Keine Szene")];
+      if (chosen && !known) nodes.push(option(chosen.id, `${chosen.name} (nicht mehr auf der Bridge)`));
+      // Szenen stehen unter ihrem Raum oder ihrer Zone.
+      const groups = new Map();
+      for (const s of S.scenes) {
+        const name = s.group || "Ohne Raum";
+        if (!groups.has(name)) {
+          const g = el("optgroup");
+          g.label = name;
+          groups.set(name, g);
+          nodes.push(g);
+        }
+        groups.get(name).append(option(s.id, s.name));
+      }
+      select.replaceChildren(...nodes);
+    }
+    select.value = chosen ? chosen.id : "";
+    $("scene-test").disabled = !chosen;
   }
 
   // ------------------------------------------------- Patch aus grandMA3
@@ -877,6 +916,26 @@
       if (!(await change("/api/settings", { strobe }))) render();
     });
   }
+
+  // Szene nach dem Freigeben
+  $("scene").addEventListener("change", async (e) => {
+    $("scene-msg").textContent = "";
+    e.target.blur(); // gibt die Auswahl für den Neuaufbau frei
+    // Lehnt das Gerät die Wahl ab, wieder anzeigen, was gilt.
+    if (!(await change("/api/scene", { id: e.target.value || null }))) render();
+  });
+  $("scene-reload").addEventListener("click", () => change("/api/scenes/refresh", {}, $("scene-reload")));
+  $("scene-test").addEventListener("click", async () => {
+    const msg = $("scene-msg");
+    msg.textContent = "";
+    $("scene-test").disabled = true;
+    try {
+      await call("/api/scene/test", {});
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    $("scene-test").disabled = !S.scene;
+  });
 
   twoStep($("unpair"), "Wirklich trennen?", () => change("/api/bridge/unpair", {}, $("unpair")));
 

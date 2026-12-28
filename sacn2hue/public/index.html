@@ -71,7 +71,8 @@
         <p id="project-msg" class="field-error" aria-live="polite"></p>
       </form>
       <p class="hint">
-        Ein Projekt merkt sich Entertainment-Bereich, Patch, Fixture-IDs und Strobe-Einstellungen.
+        Ein Projekt merkt sich Entertainment-Bereich, Patch, Fixture-IDs, Strobe-Einstellungen und
+        die Szene nach dem Freigeben.
         Jede Änderung landet sofort im gewählten Projekt.
       </p>
     </section>
@@ -245,6 +246,20 @@
           <strong>Letzten Wert halten</strong>
           <span>Der Stream läuft dauerhaft. Solange er läuft, kann die Hue-App diese Lampen nicht schalten.</span>
         </label>
+      </div>
+
+      <div id="scene-box" class="scene" hidden>
+        <label for="scene">Szene nach dem Freigeben</label>
+        <div class="row">
+          <select id="scene" class="select"></select>
+          <button id="scene-test" class="btn" type="button">Jetzt auslösen</button>
+          <button id="scene-reload" class="btn" type="button">Szenen neu einlesen</button>
+        </div>
+        <p id="scene-msg" class="field-error" aria-live="polite"></p>
+        <p class="hint">
+          Gibt sacn2hue die Hue-Lampen frei, weil das sACN ausbleibt oder du die Ausgabe ausschaltest,
+          löst es danach diese Szene der Bridge aus. Die Wahl gehört zum Projekt.
+        </p>
       </div>
     </section>
 

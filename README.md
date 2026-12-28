@@ -4,7 +4,8 @@ Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen und WLED-Strips.
 Jede Lampe und jede Gruppe eines Strips ist ein Gerät mit Dimmer, RGB und
 Shutter. Alle drei Adressen patchst du getrennt in der Weboberfläche oder
 übernimmst sie aus dem Patch von grandMA3 (MVR-Export). Über den
-Shutter-Kanal können die Geräte stroben.
+Shutter-Kanal können die Geräte stroben. Gibt sacn2hue die Hue-Lampen wieder
+frei, kann es eine Szene der Bridge auslösen.
 
 Läuft als App in Home Assistant (früher: Add-on) oder als Dienst auf einem
 Raspberry Pi 3B oder 4B, außerdem auf jedem Rechner mit Node.js ab Version 18.
