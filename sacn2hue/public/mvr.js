@@ -462,7 +462,12 @@
       }
     }
 
-    const provider = [scene.attrs.provider, scene.attrs.providerVersion].filter(Boolean).join(" ");
+    let provider = [scene.attrs.provider, scene.attrs.providerVersion].filter(Boolean).join(" ");
+    if (!provider) {
+      // Ältere Dateien nennen das Programm unter UserData.
+      const data = kids(kid(scene, "UserData"), "Data").find((d) => d.attrs.provider);
+      if (data) provider = [data.attrs.provider, data.attrs.ver].filter(Boolean).join(" ");
+    }
     return { provider, fixtures, multipatch };
   }
 

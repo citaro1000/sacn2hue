@@ -3,7 +3,7 @@
 // über den Stream der Bridge, an WLED-Strips gruppenweise per UDP.
 
 const { DEFAULTS } = require("./config");
-const { splitGroups } = require("./wled");
+const { splitGroups, REALTIME_TIMEOUT_S } = require("./wled");
 
 const IDENTIFY_MS = 1800;
 const IDENTIFY_BLINK_MS = 300;
@@ -13,6 +13,9 @@ const DARK = Object.freeze({ dim: 0, r: 0, g: 0, b: 0 });
 // Pause zwischen dem Ende des Streams und dem Auslösen der Szene, damit die
 // Bridge die Lampen erst vollständig freigibt.
 const SCENE_DELAY_MS = 1000;
+// So lange nach dem letzten Paket wartet ein Preset: bis WLED den Strip sicher
+// wieder selbst führt.
+const PRESET_DELAY_MS = REALTIME_TIMEOUT_S * 1000 + 500;
 
 /**
  * Rechnet 8-Bit-Dimmer und 8-Bit-RGB in die 16-Bit-Werte der Bridge um.
@@ -44,14 +47,16 @@ class Engine {
    * @param {object} [parts.wled] Ausgabe an WLED-Geräte (send(device, pixels))
    * @param {object} [parts.wledApi] Zugriff auf WLED-Geräte (probe(ip))
    * @param {object} [parts.ble] Ausgabe an Bluetooth-Lampen (siehe ble.js)
+   * @param {object} [parts.ha] Zugang zu Home Assistant (siehe ha.js)
    */
-  constructor({ config, sacn, stream, api, wled = null, wledApi = null, ble = null }) {
+  constructor({ config, sacn, stream, api, wled = null, wledApi = null, ble = null, ha = null }) {
     this.config = config;
     this.sacn = sacn;
     this.stream = stream;
     this.api = api;
     this.wled = wled;
     this.ble = ble;
+    this.ha = ha;
     this.wledApi = wledApi;
     // Gerät -> erreichbar? Fehlt der Eintrag, wurde noch nicht nachgesehen.
     this.wledOnline = new Map();
@@ -71,8 +76,24 @@ class Engine {
     // Zähler der Freigaben; eine neuere macht das Auslösen einer älteren hinfällig.
     this._release = 0;
     this.sceneDelayMs = SCENE_DELAY_MS;
+    this.presetDelayMs = PRESET_DELAY_MS;
     // Ergebnis des letzten Auslösens nach einer Freigabe: { ok, text } oder null
     this.sceneNote = null;
+
+    // Läuft gerade eine Ausgabe? Und was hat in dieser Phase Daten bekommen?
+    // Danach richtet sich, was nach dem Freigeben abgerufen wird.
+    this._active = false;
+    this._used = { hue: false, ble: false, wled: new Set() };
+    // Gehen gerade Farben an Bluetooth-Lampen?
+    this._bleSending = false;
+    // Zähler für Presets und die Szene aus Home Assistant: Eine neue Ausgabe
+    // macht beides hinfällig, solange es noch aussteht.
+    this._haRelease = 0;
+    // Das Abmelden des Hue-Streams, auf das die Szene aus Home Assistant wartet
+    this._stopping = null;
+    // Ergebnisse nach der letzten Freigabe: WLED-Presets und Szene aus Home Assistant
+    this.presetNote = null;
+    this.haNote = null;
   }
 
   start() {
@@ -403,6 +424,7 @@ class Engine {
       const scene = this._streamed && this.releaseScene();
       this._streamed = false;
       const stopping = this.stream.stop();
+      this._stopping = stopping;
       if (scene) this._recallAfter(stopping, scene);
     }
 
@@ -416,7 +438,10 @@ class Engine {
       for (const strip of strips) {
         if (!sendWled && !strip.force) continue;
         this.wled.send(strip.device, strip.pixels);
-        if (sendWled) this.wledSending = true;
+        if (sendWled) {
+          this.wledSending = true;
+          this._used.wled.add(strip.device.id);
+        }
       }
     }
 
@@ -424,7 +449,102 @@ class Engine {
       const wanted = new Set(sendWled ? bleColours.map(([device]) => device.id) : []);
       this.ble.update(this.bleDevices, wanted, now);
       if (sendWled) for (const [device, r, g, b] of bleColours) this.ble.send(device, r, g, b);
+      this._bleSending = wanted.size > 0;
+      if (wanted.size) this._used.ble = true;
     }
+
+    // Übergang von „Ausgabe läuft“ zu „freigegeben“: weil das Signal ausbleibt
+    // oder die Ausgabe ausgeschaltet wurde.
+    if (sendWled) {
+      if (!this._active) {
+        this._active = true;
+        this._haRelease += 1; // was nach der letzten Freigabe noch aussteht, entfällt
+        this.presetNote = null;
+        this.haNote = null;
+      }
+      if (this.stream.state === "streaming") this._used.hue = true;
+    } else if (this._active) {
+      this._active = false;
+      this._afterRelease();
+    }
+  }
+
+  /** Nach dem Freigeben: Presets der WLED-Geräte abrufen, Szene aus Home Assistant auslösen. */
+  _afterRelease() {
+    const d = this.config.data;
+    const used = this._used;
+    this._used = { hue: false, ble: false, wled: new Set() };
+    const run = ++this._haRelease;
+    const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    // Läuft inzwischen wieder eine Ausgabe, gehören die Geräte dem Pult.
+    const stillFree = () => run === this._haRelease && !this._active;
+
+    // WLED hält die letzten Daten vom Pult noch zwei Sekunden und führt den
+    // Strip erst danach wieder selbst. Vorher käme ein Preset zwar an, träfe
+    // aber auf einen Strip, der noch dem Pult gehört. Darum wird gewartet.
+    const strips = this.wledApi ? this.devices.filter((device) => device.preset && used.wled.has(device.id)) : [];
+    const wledFree = used.wled.size ? wait(this.presetDelayMs) : Promise.resolve();
+    const presets = wledFree.then(async () => {
+      if (!strips.length || !stillFree()) return;
+      const errors = await Promise.all(
+        strips.map((device) =>
+          this.wledApi.applyPreset(device.ip, device.preset.id).then(
+            () => null,
+            (err) => `Preset „${device.preset.name}“ auf ${device.name} ließ sich nicht abrufen: ${err.message}`
+          )
+        )
+      );
+      const failed = errors.filter(Boolean);
+      this.presetNote = failed.length
+        ? { ok: false, text: failed[0] }
+        : { ok: true, text: strips.length === 1 ? `Preset „${strips[0].preset.name}“ abgerufen` : `Presets auf ${strips.length} Strips abgerufen` };
+      console.log(`WLED: ${this.presetNote.text}`);
+    });
+
+    // Home Assistant: wenn überhaupt etwas ausgegeben wurde. Erst ist der
+    // Hue-Stream abgemeldet und jeder Strip wieder bei WLED, dann folgt eine
+    // kurze Pause: So sind die Geräte frei, bevor Home Assistant sie schaltet.
+    const scene = d.haScene;
+    if (scene && this.ha && (used.hue || used.ble || used.wled.size)) {
+      Promise.all([Promise.resolve(used.hue ? this._stopping : null).catch(() => {}), presets.catch(() => {})])
+        .then(() => wait(this.sceneDelayMs))
+        .then(async () => {
+          if (!stillFree()) return;
+          try {
+            await this.ha.recallScene(scene.id);
+            this.haNote = { ok: true, text: `Szene „${scene.name}“ ausgelöst` };
+          } catch (err) {
+            this.haNote = { ok: false, text: `Szene „${scene.name}“ ließ sich nicht auslösen: ${err.message}` };
+          }
+          console.log(`Home Assistant: ${this.haNote.text}`);
+        });
+    }
+    presets.catch(() => {});
+  }
+
+  /** Bekommt gerade irgendein Gerät Daten vom Pult? */
+  outputting() {
+    return Boolean(this.stream.wanted || this.wledSending || this._bleSending);
+  }
+
+  /** Löst die gewählte Szene aus Home Assistant sofort aus, zum Ausprobieren. */
+  async recallHaScene() {
+    const d = this.config.data;
+    if (!this.ha) throw new Error("Home Assistant ist hier nicht erreichbar.");
+    if (!d.haScene) throw new Error("Wähl zuerst eine Szene.");
+    if (this.outputting()) {
+      throw new Error("Solange das Pult die Geräte steuert, hätte die Szene keine Wirkung. Schalt die Ausgabe aus oder nimm das sACN weg.");
+    }
+    await this.ha.recallScene(d.haScene.id);
+  }
+
+  /** Liest die Presets eines WLED-Geräts neu. */
+  async refreshPresets(device) {
+    device.presets = await this.wledApi.getPresets(device.ip);
+    // Wurde das gewählte Preset am Gerät umbenannt, gilt der neue Name.
+    const current = device.preset && device.presets.find((p) => p.id === device.preset.id);
+    if (current) device.preset = { id: current.id, name: current.name };
+    this.configChanged();
   }
 
   /**
@@ -561,6 +681,12 @@ class Engine {
           wled = { state: "busy", text: `${wled.text}. Nicht erreichbar: ${offline.map((x) => x.name).join(", ")}` };
         }
       }
+      // Nach einer Freigabe: Was aus den Presets wurde, steht dabei.
+      if (this.presetNote && (wled.state === "idle" || wled.text === "Ausgabe ist aus")) {
+        wled = this.presetNote.ok
+          ? { state: wled.state, text: `${wled.text.split(",")[0]}, ${this.presetNote.text}` }
+          : { state: "error", text: this.presetNote.text };
+      }
     }
     // Bluetooth erscheint nur, wenn Lampen eingerichtet sind.
     let ble = null;
@@ -581,7 +707,7 @@ class Engine {
     const wledOnline = {};
     for (const device of devices) wledOnline[device.id] = this.wledOnline.has(device.id) ? this.wledOnline.get(device.id) : null;
 
-    return { hue, wled, wledOnline, ble, bleStates, sacn: this.sacn.status(now) };
+    return { hue, wled, wledOnline, ble, bleStates, haNote: this.haNote, sacn: this.sacn.status(now) };
   }
 
   async shutdown() {

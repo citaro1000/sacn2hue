@@ -128,8 +128,8 @@ Mal mit „Blinken“, ob die Reihenfolge stimmt.
 **Grenzen:**
 
 - Liegt RGB anders, etwa mit 16 Bit oder in anderer Reihenfolge, übernimmt
-  sacn2hue nur den Dimmer und sagt das dazu. Nimm für Hue und WLED einen Typ
-  mit 8-Bit-RGB.
+  sacn2hue nur den Dimmer und sagt das dazu. Unter „Fixture-Typen“ kannst du
+  die Kanäle dann von Hand festlegen.
 - Weiß, Amber und alle übrigen Kanäle bleiben unbeachtet.
 - Zugeordnet wird über die Fixture-ID (FID), nicht über die Channel-ID.
 - Bei Multipatch zählt das Hauptgerät.
@@ -138,9 +138,22 @@ Mal mit „Blinken“, ob die Reihenfolge stimmt.
 - Der zweite Dateityp im Export-Fenster, das XML von grandMA3, lässt sich
   nicht laden.
 
+**Fixture-Typen von Hand:** Nicht jede Datei nennt die Kanäle ihrer
+Fixture-Typen. Manche Programme, zum Beispiel Depence, schreiben in jeden Typ
+nur einen Dimmer auf Kanal 1; dann kommt beim Import auch nur der Dimmer an.
+Unter „Fixture-Typen“ stehen alle Typen der Datei mit ihrem Modus. Dort trägst
+du ein, auf welchem Kanal des Geräts Dimmer, RGB und Shutter liegen: 1 ist der
+erste Kanal ab der Startadresse, bei RGB der Kanal für Rot. Die Angabe gilt
+für alle Fixtures dieses Typs, in allen Projekten und bei späteren Importen.
+„Zurück zur Datei“ nimmt sie wieder weg.
+
+**Dateien ohne Fixture-IDs:** Schreibt ein Programm bei allen Fixtures die
+Fixture-ID 0, lässt sich mit der Datei nichts zuordnen; sacn2hue sagt das nach
+dem Laden. Nimm dann den Export aus grandMA3 selbst, dort stehen die IDs drin.
+
 Geprüft ist der Import mit selbst erzeugten MVR-Dateien nach der
-MVR-Spezifikation und mit Dateien aus Vectorworks und Capture, noch nicht mit
-einer Datei aus grandMA3 selbst.
+MVR-Spezifikation und mit Dateien aus Vectorworks, Capture und Depence, noch
+nicht mit einer Datei aus grandMA3 selbst.
 
 ## WLED
 
@@ -169,6 +182,23 @@ gibst.
   senden. Etwa zwei Sekunden später zeigt WLED wieder seinen eigenen Zustand.
   Mit „Letzten Wert halten“ sendet sacn2hue dauerhaft.
 - „Blinken“ funktioniert auch ohne sACN.
+
+**Preset nach dem Freigeben:** Bei jedem Gerät wählst du unter „Nach dem
+Freigeben“ ein Preset aus WLED, zum Beispiel ein ruhiges Grundlicht oder „Aus“.
+sacn2hue ruft es ab, wenn das sACN ausbleibt und die Wartezeit abgelaufen ist
+oder wenn du die Ausgabe ausschaltest.
+
+- Das Preset kommt etwa zweieinhalb Sekunden nach dem letzten Paket. So lange
+  hält WLED die Daten vom Pult noch fest; erst danach führt es den Strip wieder
+  selbst. Für diesen Augenblick kann der Zustand zu sehen sein, den WLED vor
+  der Show hatte.
+- Abgerufen wird nur bei Strips, die vorher Daten vom Pult bekommen haben.
+  Kommt das sACN in der Wartezeit zurück, entfällt das Preset.
+- Nicht abgerufen wird, wenn die App beendet oder neu gestartet wird.
+- Die Presets legst du in WLED an. „Presets neu einlesen“ holt die Liste vom
+  Gerät, „Jetzt abrufen“ probiert das gewählte Preset aus.
+- Die Wahl gehört zum Gerät und gilt in allen Projekten. Playlists aus WLED
+  stehen mit in der Liste, denn WLED führt sie als Presets.
 
 **Was in WLED stimmen muss:**
 
@@ -225,7 +255,9 @@ eine Hue-Lampe.
 - Ist dieselbe Lampe in Home Assistant über „LED BLE“ eingerichtet, teilen
   sich beide die Verbindung. Das kann gut gehen, führt aber zu Abbrüchen, wenn
   Home Assistant die Verbindung von sich aus trennt. Am ruhigsten läuft es,
-  wenn du die Lampe dort deaktivierst.
+  wenn du die Lampe dort deaktivierst. Soll die Lampe nach der Show eine Szene
+  aus Home Assistant bekommen, muss sie dort aber aktiv bleiben (siehe „Szene
+  aus Home Assistant nach dem Freigeben“).
 - Der Weißkanal der Lampe bleibt ungenutzt.
 
 Geprüft ist diese Ausgabe gegen einen nachgebauten Bluetooth-Dienst, noch
@@ -282,7 +314,51 @@ So geht kein Licht an, nur weil Home Assistant die App aktualisiert.
 - Die Szene gehört zum Projekt. Ein neues Projekt übernimmt sie vom aktuellen.
 - Mit „Letzten Wert halten“ gibt sacn2hue die Lampen nur frei, wenn du die
   Ausgabe ausschaltest.
-- WLED-Strips betrifft das nicht.
+- WLED-Strips und Bluetooth-Lampen schaltet diese Szene nicht. Für Strips
+  gibt es das Preset am Gerät (Abschnitt „WLED“), für alles zusammen die Szene
+  aus Home Assistant.
+
+### Szene aus Home Assistant nach dem Freigeben
+
+Läuft sacn2hue als App in Home Assistant, kann es nach dem Freigeben auch eine
+Szene aus Home Assistant auslösen. Das gilt für alle Ausgaben: Hue-Lampen,
+WLED-Strips und Bluetooth-Lampen. Für Bluetooth-Lampen ist es der Weg, ihnen
+nach der Show ein Licht zu geben.
+
+Du wählst die Szene unter „Wenn kein sACN anliegt“. „Szenen neu einlesen“ holt
+die Liste aus Home Assistant, „Jetzt auslösen“ probiert die Szene aus, solange
+das Pult nichts steuert.
+
+- Ausgelöst wird sie in denselben Fällen wie die Szene der Bridge, und nur,
+  wenn vorher wirklich Daten an eine Lampe oder einen Strip gingen.
+- Sie kommt als Letztes: etwa eine Sekunde, nachdem der Hue-Stream abgemeldet
+  ist, und nach den Presets der WLED-Strips. Haben Strips Daten bekommen, sind
+  das rund dreieinhalb Sekunden nach dem Freigeben.
+- Eine Szene schaltet nur Geräte, die Home Assistant kennt. Ein WLED-Strip
+  muss dort über „WLED“ eingerichtet sein, eine Bluetooth-Lampe über „LED BLE“.
+- Bluetooth-Lampe und „LED BLE“ teilen sich die Verbindung. Nach einer Szene
+  hält Home Assistant sie noch kurz und trennt sie dann. Beginnt in dieser Zeit
+  die nächste Show, kann die Lampe einmal kurz aussetzen; sacn2hue verbindet
+  sie von selbst wieder.
+- Szene der Bridge, Preset und Szene aus Home Assistant lassen sich zusammen
+  benutzen. Wähl für jedes Gerät am besten nur einen Weg.
+- Die Szene gehört zum Projekt.
+
+Auf dem Raspberry Pi kennt sacn2hue Home Assistant nicht von selbst. Leg dort
+in Home Assistant in deinem Profil unter „Sicherheit“ ein langlebiges
+Zugriffstoken an und trag Adresse und Token ein:
+
+```bash
+sudo sh -c 'printf "HA_URL=http://homeassistant.local:8123\nHA_TOKEN=DEIN_TOKEN\n" > /etc/sacn2hue.env'
+sudo chmod 600 /etc/sacn2hue.env
+sudo systemctl restart sacn2hue
+```
+
+Ohne diese Datei fehlt die Auswahl in der Oberfläche; alles andere läuft wie
+gewohnt.
+
+Geprüft ist das gegen ein nachgebautes Home Assistant und ein nachgebautes
+WLED-Gerät, noch nicht an echten.
 
 ## In Home Assistant
 
@@ -340,6 +416,10 @@ Home Assistant enthalten. Die Datei enthält den Schlüssel für die Bridge.
   Steht dort „Kein Zugang zum Bluetooth-Dienst“, starte die App einmal neu,
   damit die neue Berechtigung gilt, und prüfe, ob Home Assistant selbst einen
   Bluetooth-Adapter kennt (Einstellungen › Geräte & Dienste › Bluetooth).
+- **Die Szenen aus Home Assistant fehlen:** „Szenen neu einlesen“ wählen; war
+  Home Assistant beim Start der App noch nicht bereit, ist die Liste leer.
+  Fehlt die ganze Auswahl, starte die App einmal neu, damit die neue
+  Berechtigung gilt. Was beim Auslösen schiefging, steht unter der Auswahl.
 - **Kein sACN:** Der Abschnitt „sACN-Eingang“ zeigt, was ankommt. Bleibt er
   leer, sendet das Pult auf einem anderen Universum, in ein anderes Netz oder
   die virtuelle Maschine hängt hinter NAT.

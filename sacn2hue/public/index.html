@@ -143,6 +143,11 @@
         <span id="mvr-info" class="mvr-info"></span>
       </div>
       <p id="mvr-msg" class="field-error" aria-live="polite"></p>
+      <p id="mvr-noids" class="notice" hidden>
+        In dieser Datei hat kein Fixture eine Fixture-ID. Zuordnen lässt sich damit nichts.
+        Exportier den Patch direkt aus grandMA3 (Patch › Export, Dateityp MVR); dort stehen die
+        Fixture-IDs drin.
+      </p>
 
       <div id="mvr-body" hidden>
         <div class="match-head" aria-hidden="true">
@@ -157,6 +162,7 @@
           </label>
           <button id="mvr-apply" class="btn primary" type="button">Patch übernehmen</button>
           <button id="mvr-seq" class="btn" type="button" aria-expanded="false" aria-controls="mvr-seq-form">IDs fortlaufend vergeben</button>
+          <button id="mvr-types-toggle" class="btn" type="button" aria-expanded="false" aria-controls="mvr-types">Fixture-Typen</button>
           <button id="mvr-list" class="btn" type="button" aria-expanded="false" aria-controls="mvr-fixtures">Fixtures im Export</button>
           <button id="mvr-remove" class="btn" type="button">Import entfernen</button>
         </div>
@@ -169,6 +175,15 @@
           <p class="hint">101 zählt 101, 102, 103 weiter. 21.1 vergibt die Subfixtures 21.1, 21.2, 21.3.</p>
           <p id="mvr-seq-msg" class="field-error" aria-live="polite"></p>
         </form>
+        <div id="mvr-types" class="types" hidden>
+          <p class="hint">
+            Nicht jede Datei nennt die Kanäle ihrer Fixture-Typen. Hier legst du je Typ und Modus
+            fest, auf welchem Kanal des Geräts Dimmer, RGB und Shutter liegen: 1 ist der erste Kanal
+            ab der Startadresse, bei RGB der Kanal für Rot. Das gilt für alle Fixtures dieses Typs und
+            bleibt für spätere Importe gespeichert.
+          </p>
+          <ul id="mvr-types-list" class="types-list"></ul>
+        </div>
         <div id="mvr-fixtures" class="export" hidden></div>
       </div>
     </section>
@@ -207,7 +222,8 @@
       <h2>WLED</h2>
       <p class="hint">
         WLED-Strips laufen neben den Hue-Lampen. Jeder Strip wird in Gruppen geteilt, und jede
-        Gruppe patchst du oben wie eine Lampe: Dimmer, RGB und Shutter.
+        Gruppe patchst du oben wie eine Lampe: Dimmer, RGB und Shutter. Unter „Nach dem Freigeben“
+        wählst du ein Preset aus WLED, das der Strip zeigt, sobald das Pult ihn nicht mehr steuert.
       </p>
       <ul id="wled-list" class="devices"></ul>
       <div class="row">
@@ -267,7 +283,7 @@
       </div>
 
       <div id="scene-box" class="scene" hidden>
-        <label for="scene">Szene nach dem Freigeben</label>
+        <label for="scene">Szene der Hue Bridge nach dem Freigeben</label>
         <div class="row">
           <select id="scene" class="select"></select>
           <button id="scene-test" class="btn" type="button">Jetzt auslösen</button>
@@ -277,6 +293,22 @@
         <p class="hint">
           Gibt sacn2hue die Hue-Lampen frei, weil das sACN ausbleibt oder du die Ausgabe ausschaltest,
           löst es danach diese Szene der Bridge aus. Die Wahl gehört zum Projekt.
+        </p>
+      </div>
+
+      <div id="ha-scene-box" class="scene" hidden>
+        <label for="ha-scene">Szene aus Home Assistant nach dem Freigeben</label>
+        <div class="row">
+          <select id="ha-scene" class="select"></select>
+          <button id="ha-scene-test" class="btn" type="button">Jetzt auslösen</button>
+          <button id="ha-scene-reload" class="btn" type="button">Szenen neu einlesen</button>
+        </div>
+        <p id="ha-scene-msg" class="field-error" aria-live="polite"></p>
+        <p id="ha-scene-note" class="scene-note" aria-live="polite"></p>
+        <p class="hint">
+          Gibt sacn2hue Lampen, WLED-Strips oder Bluetooth-Lampen frei, löst es danach diese Szene in
+          Home Assistant aus. So bekommen auch Bluetooth-Lampen und Strips ihr Licht für danach, wenn sie
+          in Home Assistant eingerichtet sind. Die Wahl gehört zum Projekt.
         </p>
       </div>
     </section>

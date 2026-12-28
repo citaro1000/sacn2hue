@@ -5,7 +5,7 @@ const zlib = require("node:zlib");
 const path = require("node:path");
 const Mvr = require("../public/mvr");
 const { Config } = require("../src/config");
-const { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, listFixtures } = require("../src/mvr-import");
+const { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, listFixtures, checkLayout, cleanTypes, listTypes, typeKey } = require("../src/mvr-import");
 const { zip, gdtf, sampleMvr, stripType } = require("../tools/make-mvr");
 const { serve } = require("./helpers");
 
@@ -351,9 +351,9 @@ test("Abgleich: Fixture-ID findet Adressen, Probleme werden benannt", async () =
   assert.equal(text("21"), "Fixture 21 hat 6 Subfixtures. Schreib 21.1 bis 21.6.");
   assert.equal(text("21.7"), "Fixture 21 hat nur 6 Subfixtures.");
   assert.equal(text("2.2"), "Fixture 2 hat keine Subfixtures.");
-  assert.equal(text("51"), "Fixture 51 hat weder Dimmer noch RGB.");
+  assert.equal(text("51"), "Fixture 51 hat laut Datei weder Dimmer noch RGB. Unter „Fixture-Typen“ kannst du die Kanäle eintragen.");
   assert.equal(text("61"), "Fixture 61 hat im Export keine DMX-Adresse.");
-  assert.equal(text("71"), "Zu Fixture 71 fehlt der Fixture-Typ in der Datei.");
+  assert.equal(text("71"), "Zu Fixture 71 fehlt der Fixture-Typ in der Datei. Unter „Fixture-Typen“ kannst du die Kanäle eintragen.");
 
   // 16-Bit-RGB: der Dimmer kommt mit, dazu ein Hinweis
   const fine = resolve(index, "41");
@@ -407,6 +407,7 @@ test("Abgleich: Überblick und Übertragen in den Patch", async () => {
 const wledApi = {
   probe: async (ip) => ({ ip, name: "Strip", count: 60, udpPort: 21324, version: "0.14", segments: [] }),
   discover: async () => [],
+  getPresets: async () => [],
 };
 
 test("Schnittstelle: laden, Fixture-IDs vergeben, übertragen, entfernen", async () => {
@@ -541,4 +542,150 @@ test("Beispieldatei: der Streifentyp folgt der gewünschten Pixelzahl", async ()
   assert.equal(strip.cells.length, 170);
   assert.deepEqual(strip.cells[169], [1125, 1125 + 2 + 169 * 3, 1126]);
   assert.equal(stripType(170).modes[0].name, "170 Pixel");
+});
+
+// ------------------------------------------- Dateien ohne brauchbare Typen
+
+/**
+ * Eine Datei, wie ein Planungsprogramm sie schreibt: Jeder Fixture-Typ kennt
+ * nur einen Dimmer, kein Fixture hat eine Fixture-ID, das Programm steht
+ * unter UserData. Mit ids: true tragen die Fixtures Nummern ab 401.
+ */
+function plannerMvr({ ids = false } = {}) {
+  const stub = (name, modes) =>
+    gdtf({
+      manufacturer: "Litecraft",
+      name,
+      geometries: `<Geometry Name="Base"><Axis Name="Base2"/></Geometry>`,
+      modes: modes.map((mode) => ({ name: mode, geometry: "Base", channels: [{ offset: "1", geometry: "Base", attribute: "Dimmer" }] })),
+    });
+  const fixture = (n, name, spec, mode, address) =>
+    `<Fixture name="${name}" uuid="${n}"><GDTFSpec>${spec}</GDTFSpec><GDTFMode>${mode}</GDTFMode>` +
+    `<Addresses><Address break="0">${address}</Address></Addresses><FixtureID>${ids ? 400 + n : 0}</FixtureID><UnitNumber>0</UnitNumber><CustomId>0</CustomId></Fixture>`;
+  const scene =
+    `\ufeff<?xml version="1.0" encoding="utf-8"?>\n<GeneralSceneDescription verMajor="1" verMinor="4">` +
+    `<UserData> <Data provider="Depence" ver="4.0"> </Data></UserData><Scene><Layers><Layer name="House"><ChildList>` +
+    fixture(1, "LED Par 64 AT3", "Litecraft@LED Par 64 AT3.gdtf", "Mode 4", 1242) +
+    fixture(2, "LED Par 64 AT3", "Litecraft@LED Par 64 AT3.gdtf", "Mode 4", 1249) +
+    fixture(3, "WashX.21", "Litecraft@WashX.21.gdtf", "6ch", 881) +
+    `</ChildList></Layer></Layers></Scene></GeneralSceneDescription>`;
+  return zip([
+    { name: "GeneralSceneDescription.xml", data: scene },
+    { name: "Litecraft@LED Par 64 AT3.gdtf", data: stub("LED Par 64 AT3", ["Mode 1", "Mode 4"]) },
+    { name: "Litecraft@WashX.21.gdtf", data: stub("WashX.21", ["6ch"]) },
+  ]);
+}
+
+test("Datei eines Planungsprogramms: Herkunft, keine Fixture-IDs, Typen nur mit Dimmer", async () => {
+  const result = await read(plannerMvr());
+  assert.equal(result.provider, "Depence 4.0");
+  assert.deepEqual(result.fixtures.map((f) => [f.id, f.type, f.mode, f.address, f.cells, f.note]), [
+    ["", "Litecraft LED Par 64 AT3", "Mode 4", 1242, [[1242, 0, 0]], ""],
+    ["", "Litecraft LED Par 64 AT3", "Mode 4", 1249, [[1249, 0, 0]], ""],
+    ["", "Litecraft WashX.21", "6ch", 881, [[881, 0, 0]], ""],
+  ]);
+  const mvr = checkImport({ file: "haus.mvr", provider: result.provider, fixtures: result.fixtures });
+  const o = overview(mvr, { a: "401" }, [{ key: "a" }], {});
+  assert.deepEqual([o.provider, o.count, o.ids, o.matched], ["Depence 4.0", 3, 0, 0]);
+  assert.equal(o.rows.a.text, "Im Export gibt es kein Fixture 401.");
+  assert.deepEqual(o.types, [
+    { type: "Litecraft LED Par 64 AT3", mode: "Mode 4", count: 2, file: { dim: 1, rgb: 0, shutter: 0 }, parts: 1, manual: null },
+    { type: "Litecraft WashX.21", mode: "6ch", count: 1, file: { dim: 1, rgb: 0, shutter: 0 }, parts: 1, manual: null },
+  ]);
+});
+
+test("Fixture-Typen: Kanäle von Hand gehen der Datei vor", async () => {
+  const result = await read(plannerMvr({ ids: true }));
+  const mvr = checkImport({ file: "haus.mvr", fixtures: result.fixtures });
+  const index = buildIndex(mvr);
+
+  // Laut Datei nur ein Dimmer: Der Hinweis sagt, wo sich das ändern lässt.
+  const plain = resolve(index, "401");
+  assert.deepEqual(plain.entry, { dim: { u: 3, a: 218 }, rgb: null, shutter: null });
+  assert.equal(plain.hint, "Nur Dimmer: Der Fixture-Typ in der Datei nennt keine Farbkanäle. Unter „Fixture-Typen“ kannst du die Kanäle eintragen.");
+
+  // Von Hand: Dimmer auf Kanal 1, RGB ab Kanal 2, Shutter auf Kanal 5
+  const types = { [typeKey("Litecraft LED Par 64 AT3", "Mode 4")]: { dim: 1, rgb: 2, shutter: 5 } };
+  const first = resolve(index, "401", types);
+  assert.deepEqual(first.entry, { dim: { u: 3, a: 218 }, rgb: { u: 3, a: 219 }, shutter: { u: 3, a: 222 } });
+  assert.equal(first.hint, "");
+  assert.deepEqual(resolve(index, "402", types).entry.rgb, { u: 3, a: 226 }, "gilt für alle Fixtures des Typs");
+  assert.equal(resolve(index, "403", types).entry.rgb, null, "ein anderer Typ bleibt, wie er ist");
+
+  // nur RGB, ohne Dimmer
+  assert.deepEqual(resolve(index, "403", { [typeKey("Litecraft WashX.21", "6ch")]: { dim: 0, rgb: 3, shutter: 0 } }).entry, {
+    dim: null, rgb: { u: 2, a: 371 }, shutter: null,
+  });
+
+  const listed = listTypes(mvr, types);
+  assert.deepEqual(listed[0].manual, { dim: 1, rgb: 2, shutter: 5 });
+  assert.deepEqual(listed[0].file, { dim: 1, rgb: 0, shutter: 0 });
+
+  // Übertragen nimmt die Kanäle von Hand
+  const patch = {};
+  assert.equal(applyImport(mvr, { a: "401" }, [{ key: "a" }], patch, types), 1);
+  assert.deepEqual(patch.a.rgb, { u: 3, a: 219 });
+});
+
+test("Fixture-Typen: von Hand geht auch, wo die Datei nichts Brauchbares hat", async () => {
+  const index = buildIndex(await sampleImport());
+  // LED-Leiste mit Subfixtures als ein Gerät, Spiegelkopf ohne Farbe, Typ ohne Datei, 16-Bit-RGB
+  assert.deepEqual(resolve(index, "21", { [typeKey("Generic LED Leiste", "6 Pixel")]: { dim: 1, rgb: 3, shutter: 2 } }).entry, {
+    dim: { u: 3, a: 101 }, rgb: { u: 3, a: 103 }, shutter: { u: 3, a: 102 },
+  });
+  assert.deepEqual(resolve(index, "51", { [typeKey("Generic Spiegelkopf", "Mode 1")]: { dim: 6, rgb: 0, shutter: 0 } }).entry.dim, { u: 1, a: 26 });
+  assert.deepEqual(resolve(index, "71", { [typeKey("Unbekannt@Typ", "Mode 1")]: { dim: 0, rgb: 1, shutter: 0 } }).entry.rgb, { u: 1, a: 41 });
+  const fine = resolve(index, "41", { [typeKey("Generic RGB 16 Bit", "7 Kanal")]: { dim: 1, rgb: 2, shutter: 0 } });
+  assert.deepEqual([fine.entry.rgb, fine.hint], [{ u: 1, a: 12 }, ""]);
+  // Ohne Adresse hilft auch der Eintrag von Hand nicht.
+  assert.equal(resolve(index, "61", { [typeKey("Generic Dimmer RGB Shutter", "5 Kanal")]: { dim: 1, rgb: 2, shutter: 5 } }).text, "Fixture 61 hat im Export keine DMX-Adresse.");
+});
+
+test("Fixture-Typen: Eingaben prüfen, Gespeichertes aufräumen", () => {
+  assert.deepEqual(checkLayout({ dim: 1, rgb: "2", shutter: null }), { dim: 1, rgb: 2, shutter: 0 });
+  assert.equal(checkLayout({ dim: "", rgb: null }), null, "nichts eingetragen");
+  for (const bad of [{ dim: 0.5 }, { rgb: 511 }, { shutter: 513 }, { dim: -1 }, { rgb: "x" }]) {
+    assert.throws(() => checkLayout(bad), { code: "bad_layout" }, JSON.stringify(bad));
+  }
+  assert.deepEqual(cleanTypes({ "A\nM": { dim: 1, rgb: 2, shutter: 0 }, kaputt: { dim: 1 }, "B\nM": { dim: 999 }, "C\nM": {} }), {
+    "A\nM": { dim: 1, rgb: 2, shutter: 0 },
+  });
+  assert.deepEqual(cleanTypes("unsinn"), {});
+});
+
+test("Schnittstelle: Fixture-Typen von Hand, für alle Projekte und über einen Neustart", async () => {
+  const s = await serve();
+  try {
+    const result = await read(plannerMvr({ ids: true }));
+    await s.post("/api/mvr/load", { file: "haus.mvr", provider: result.provider, fixtures: result.fixtures });
+    let r = await s.post("/api/mvr/id", { key: "lampe1", fid: "401" });
+    assert.deepEqual([r.json.mvr.provider, r.json.mvr.ids], ["Depence 4.0", 3]);
+    assert.equal(r.json.mvr.rows.lampe1.entry.rgb, null);
+
+    const par = { type: "Litecraft LED Par 64 AT3", mode: "Mode 4" };
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 2, shutter: 5 });
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.mvr.types[0].manual, { dim: 1, rgb: 2, shutter: 5 });
+    assert.deepEqual(r.json.mvr.rows.lampe1.entry, { dim: { u: 3, a: 218 }, rgb: { u: 3, a: 219 }, shutter: { u: 3, a: 222 } });
+    r = await s.post("/api/mvr/apply", {});
+    assert.deepEqual(r.json.patch.lampe1.rgb, { u: 3, a: 219 });
+
+    assert.equal((await s.post("/api/mvr/type", { ...par, rgb: 600 })).json.error, "bad_layout");
+    assert.equal((await s.post("/api/mvr/type", { type: "Gibt es nicht", mode: "X", dim: 1 })).json.error, "bad_type");
+
+    // gilt auch in einem anderen Projekt mit derselben Datei
+    r = await s.post("/api/project/create", { name: "Zweites", copy: true });
+    assert.deepEqual(r.json.mvr.types[0].manual, { dim: 1, rgb: 2, shutter: 5 });
+
+    s.config.saveNow();
+    const again = new Config(path.dirname(s.config.file)).load();
+    assert.deepEqual(again.data.types, { "Litecraft LED Par 64 AT3\nMode 4": { dim: 1, rgb: 2, shutter: 5 } });
+
+    // leer: wieder das, was die Datei sagt
+    r = await s.post("/api/mvr/type", { ...par, dim: null, rgb: null, shutter: null });
+    assert.equal(r.json.mvr.types[0].manual, null);
+    assert.equal(r.json.mvr.rows.lampe1.entry.rgb, null);
+  } finally {
+    s.close();
+  }
 });

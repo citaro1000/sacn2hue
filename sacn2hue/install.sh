@@ -89,6 +89,9 @@ Wants=network-online.target
 ExecStart=$(command -v node) $APP/src/index.js
 Environment=PORT=$PORT
 Environment=DATA_DIR=/var/lib/sacn2hue
+# Wer nach dem Freigeben eine Szene aus Home Assistant auslösen will, legt in
+# dieser Datei HA_URL und HA_TOKEN ab. Fehlt sie, läuft alles andere wie gewohnt.
+EnvironmentFile=-/etc/sacn2hue.env
 # Eigener, rechteloser Benutzer; Einstellungen liegen in /var/lib/sacn2hue.
 DynamicUser=yes
 $BLUETOOTH_LINE

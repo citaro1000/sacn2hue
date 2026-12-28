@@ -9,7 +9,7 @@ const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address")
 const { ProjectError } = require("./config");
 const { WledError, newDevice, checkGrouping } = require("./wled");
 const { cleanAddress } = require("./ledble");
-const { ImportError, checkImport, checkFid, sequence, overview, applyImport, listFixtures } = require("./mvr-import");
+const { ImportError, checkImport, checkFid, sequence, overview, applyImport, listFixtures, checkLayout, typeKey } = require("./mvr-import");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -44,7 +44,7 @@ class ApiError extends Error {
  *   Anfragen von ihnen an. Als Home-Assistant-App ist das die Adresse des
  *   Ingress, damit die Oberfläche nur über Home Assistant erreichbar ist.
  */
-function createServer({ config, engine, stream, api, wledApi = null, ble = null, publicDir, version, allowFrom = [] }) {
+function createServer({ config, engine, stream, api, wledApi = null, ble = null, ha = null, publicDir, version, allowFrom = [] }) {
   const clients = new Set();
   const refused = new Map(); // Absender -> Zeitpunkt der letzten Protokollzeile
 
@@ -67,6 +67,9 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
         name: w.name,
         count: w.count,
         grouping: w.grouping,
+        // Presets des Geräts und das, das nach dem Freigeben abgerufen wird
+        presets: w.presets || [],
+        preset: w.preset || null,
         segments: w.segments.length,
         groups: engine.wledGroups(w).length,
       })),
@@ -74,13 +77,15 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       // Szenen der Bridge und die, die nach dem Freigeben ausgelöst wird
       scenes: d.scenes,
       scene: d.scene,
+      // Home Assistant: erreichbar? Dazu seine Szenen und die gewählte.
+      ha: { available: Boolean(ha), scenes: d.haScenes, scene: d.haScene },
       projects: d.projects.map((p) => ({ id: p.id, name: p.name })),
       projectId: d.projectId,
       areaId: d.areaId,
       patch: d.patch,
       // Fixture-IDs der Lampen und der Abgleich mit dem Import aus grandMA3
       fids: d.fids,
-      mvr: d.mvr ? overview(d.mvr, d.fids, engine.fixtureGroups().flatMap((g) => g.items), d.patch) : null,
+      mvr: d.mvr ? overview(d.mvr, d.fids, engine.fixtureGroups().flatMap((g) => g.items), d.patch, d.types) : null,
       settings: {
         enabled: d.settings.enabled,
         mode: d.settings.mode,
@@ -157,6 +162,7 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       throw err;
     }
     engine.sceneNote = null;
+    engine.haNote = null;
     // Ein Projekt kann auf einen Bereich zeigen, den es auf der Bridge nicht mehr gibt.
     if (d.areas.length && !d.areas.some((a) => a.id === d.areaId)) d.areaId = d.areas[0].id;
     engine.configChanged({ restart: d.areaId !== before });
@@ -283,6 +289,42 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       return { ok: true };
     },
 
+    // ------------------------------------------ Szene aus Home Assistant
+
+    "POST /api/ha/scenes/refresh": async () => {
+      if (!ha) throw new ApiError(409, "no_ha", "Home Assistant ist hier nicht erreichbar.");
+      try {
+        config.data.haScenes = await ha.getScenes();
+      } catch (err) {
+        throw new ApiError(502, err.code || "ha", err.message);
+      }
+      config.changed();
+      return state();
+    },
+
+    "POST /api/ha/scene": async (body) => {
+      if (!ha) throw new ApiError(409, "no_ha", "Home Assistant ist hier nicht erreichbar.");
+      if (body.id === null || body.id === undefined || body.id === "") {
+        config.data.haScene = null;
+      } else {
+        const scene = config.data.haScenes.find((s) => s.id === body.id);
+        if (!scene) throw new ApiError(400, "bad_scene", "Diese Szene gibt es in Home Assistant nicht. Lies die Szenen neu ein.");
+        config.data.haScene = { id: scene.id, name: scene.name, group: "" };
+      }
+      engine.haNote = null;
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/ha/scene/test": async () => {
+      try {
+        await engine.recallHaScene();
+      } catch (err) {
+        throw new ApiError(err.code ? 502 : 409, err.code || "scene", err.message);
+      }
+      return { ok: true };
+    },
+
     "POST /api/project/select": async (body) => projectChange(() => config.selectProject(String(body.id))),
 
     "POST /api/project/create": async (body) =>
@@ -386,9 +428,28 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       return state();
     },
 
+    // Kanalbelegung eines Fixture-Typs von Hand festlegen; leer nimmt sie wieder weg.
+    "POST /api/mvr/type": async (body) => {
+      const type = String(body.type || "");
+      const mode = String(body.mode || "");
+      if (!requireImport().fixtures.some((f) => f.type === type && f.mode === mode)) {
+        throw new ApiError(400, "bad_type", "Diesen Fixture-Typ gibt es im Import nicht.");
+      }
+      let layout;
+      try {
+        layout = checkLayout(body);
+      } catch (err) {
+        throw importFailure(err);
+      }
+      if (layout) config.data.types[typeKey(type, mode)] = layout;
+      else delete config.data.types[typeKey(type, mode)];
+      engine.configChanged();
+      return state();
+    },
+
     // Adressen aller zugeordneten Lampen in den Patch übertragen.
     "POST /api/mvr/apply": async (body) => {
-      const changed = applyImport(requireImport(), config.data.fids, fixturesIn(body.scope), config.data.patch);
+      const changed = applyImport(requireImport(), config.data.fids, fixturesIn(body.scope), config.data.patch, config.data.types);
       engine.configChanged();
       return { ...state(), changed };
     },
@@ -466,6 +527,8 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
         throw wledFailure(err);
       }
       const device = newDevice(info);
+      // Die Presets gleich mitlesen; ohne sie geht es auch.
+      device.presets = await wledApi.getPresets(ip).catch(() => []);
       config.data.wled.push(device);
       engine.wledOnline.set(device.id, true);
       engine.configChanged();
@@ -487,6 +550,43 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       }
       engine.configChanged();
       return state();
+    },
+
+    // Preset wählen, das nach dem Freigeben abgerufen wird; ohne preset keines.
+    "POST /api/wled/preset": async (body) => {
+      const device = findWled(String(body.id));
+      if (body.preset === null || body.preset === undefined || body.preset === "") {
+        device.preset = null;
+      } else {
+        const preset = (device.presets || []).find((p) => p.id === Number(body.preset));
+        if (!preset) throw new ApiError(400, "bad_preset", "Dieses Preset gibt es auf dem Gerät nicht. Lies die Presets neu ein.");
+        device.preset = { id: preset.id, name: preset.name };
+      }
+      engine.presetNote = null;
+      engine.configChanged();
+      return state();
+    },
+
+    "POST /api/wled/presets": async (body) => {
+      const device = findWled(String(body.id));
+      try {
+        await engine.refreshPresets(device);
+      } catch (err) {
+        throw wledFailure(err);
+      }
+      return state();
+    },
+
+    // Das gewählte Preset sofort abrufen, zum Ausprobieren.
+    "POST /api/wled/preset/test": async (body) => {
+      const device = findWled(String(body.id));
+      if (!device.preset) throw new ApiError(409, "no_preset", "Wähl zuerst ein Preset.");
+      try {
+        await wledApi.applyPreset(device.ip, device.preset.id);
+      } catch (err) {
+        throw wledFailure(err);
+      }
+      return { ok: true };
     },
 
     "POST /api/wled/remove": async (body) => {

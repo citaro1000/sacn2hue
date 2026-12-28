@@ -32,7 +32,9 @@
   let matchRows = new Map(); // Lampenschlüssel -> Zeile im Abgleich mit grandMA3
   let matchFor = "";
   let exportFor = 0; // Import, dessen Fixtures gerade aufgelistet sind
+  let typesShown = ""; // Fixture-Typen, die gerade aufgelistet sind
   let scenesShown = ""; // Szenen, die gerade in der Auswahl stehen
+  let haScenesShown = ""; // dasselbe für die Szenen aus Home Assistant
   let bleShown = ""; // Bluetooth-Lampen, die gerade aufgelistet sind
   let bleRows = new Map(); // Bluetooth-Lampe -> Elemente der Zeile
   let universesHtml = "";
@@ -201,6 +203,7 @@
     renderDevices();
     renderBle();
     renderScene();
+    renderHaScene();
 
     // Verhalten ohne Signal
     $("mode-auto").checked = S.settings.mode === "auto";
@@ -316,6 +319,43 @@
     $("scene-test").disabled = !chosen;
   }
 
+  /** Auswahl der Szene, die Home Assistant nach dem Freigeben auslöst. */
+  function renderHaScene() {
+    const ha = S.ha || { available: false, scenes: [], scene: null };
+    $("ha-scene-box").hidden = !ha.available;
+    if (!ha.available) return;
+    const select = $("ha-scene");
+    const chosen = ha.scene;
+    const known = Boolean(chosen) && ha.scenes.some((s) => s.id === chosen.id);
+    const signature = JSON.stringify([ha.scenes, chosen && !known ? chosen : null]);
+    // Nicht neu aufbauen, solange die Auswahl offen ist.
+    if (signature !== haScenesShown && document.activeElement !== select) {
+      haScenesShown = signature;
+      const option = (value, text) => {
+        const o = el("option");
+        o.value = value;
+        o.textContent = text;
+        return o;
+      };
+      const nodes = [option("", "Keine Szene")];
+      if (chosen && !known) nodes.push(option(chosen.id, `${chosen.name} (nicht mehr in Home Assistant)`));
+      for (const s of ha.scenes) nodes.push(option(s.id, s.name));
+      select.replaceChildren(...nodes);
+    }
+    select.value = chosen ? chosen.id : "";
+    $("ha-scene-test").disabled = !chosen;
+  }
+
+  /** Was aus der Szene in Home Assistant nach der letzten Freigabe wurde. */
+  function renderHaNote() {
+    const note = S.status.haNote;
+    const node = $("ha-scene-note");
+    const text = note ? (note.ok ? `Zuletzt: ${note.text}.` : note.text) : "";
+    if (node.textContent !== text) node.textContent = text;
+    if (note && !note.ok) node.dataset.state = "error";
+    else delete node.dataset.state;
+  }
+
   // ------------------------------------------------- Patch aus grandMA3
 
   /** Abgleich mit dem Import: je Gerät die Fixture-ID und das Fixture, das dazu im Export steht. */
@@ -325,8 +365,9 @@
     $("mvr-pick").textContent = m ? "Andere Datei laden" : "MVR-Datei laden";
     $("mvr-pick").classList.toggle("primary", !m);
     $("mvr-info").textContent = m
-      ? `${m.file}: ${m.count} ${m.count === 1 ? "Fixture" : "Fixtures"}, ${m.usable} mit Dimmer oder RGB`
+      ? `${m.file}${m.provider ? ` aus ${m.provider}` : ""}: ${m.count} ${m.count === 1 ? "Fixture" : "Fixtures"}, ${m.usable} mit Dimmer oder RGB`
       : "";
+    $("mvr-noids").hidden = !m || m.ids > 0;
     $("mvr-body").hidden = !m;
     if (!m || m.at !== exportFor) toggleExport(false);
     if (!m) return;
@@ -362,6 +403,8 @@
         fillMatch(row.result, r);
       }
     }
+
+    renderTypes(m.types);
 
     const total = matchRows.size;
     let text = `${m.matched} von ${total} ${total === 1 ? "Gerät hat" : "Geräten haben"} ein Fixture im Export.`;
@@ -453,6 +496,84 @@
       hint.textContent = r.hint;
       node.append(hint);
     }
+  }
+
+  /** In Worten, wo Dimmer, RGB und Shutter eines Typs liegen. */
+  function layoutText(l) {
+    const parts = [];
+    if (l.dim) parts.push(`Dimmer ${l.dim}`);
+    if (l.rgb) parts.push(`RGB ${l.rgb} bis ${l.rgb + 2}`);
+    if (l.shutter) parts.push(`Shutter ${l.shutter}`);
+    return parts.join(", ");
+  }
+
+  /** Fixture-Typen des Imports mit ihrer Kanalbelegung: aus der Datei oder von Hand. */
+  function renderTypes(types) {
+    const signature = JSON.stringify(types);
+    const list = $("mvr-types-list");
+    if (signature === typesShown) return;
+    // Nicht neu aufbauen, während jemand in der Liste tippt.
+    if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
+    typesShown = signature;
+    list.replaceChildren(
+      ...types.map((t) => {
+        const li = el("li", "type");
+        const name = el("span", "type-name");
+        name.textContent = t.type || "Ohne Typ";
+        const sub = el("small");
+        const fromFile = t.parts > 1 ? `${t.parts} Subfixtures` : t.file && layoutText(t.file) ? layoutText(t.file) : "keine Kanäle";
+        sub.textContent =
+          `${t.mode || "Ohne Modus"}, ${t.count} ${t.count === 1 ? "Fixture" : "Fixtures"}. ` +
+          (t.manual ? `Von Hand eingetragen. Laut Datei: ${fromFile}.` : `Laut Datei: ${fromFile}.`);
+        name.append(sub);
+
+        // Angezeigt wird, was gilt: der Eintrag von Hand, sonst die Angabe der Datei.
+        const current = t.manual || t.file || { dim: 0, rgb: 0, shutter: 0 };
+        const fields = el("span", "type-fields");
+        const inputs = {};
+        const error = el("span", "field-error");
+        error.setAttribute("aria-live", "polite");
+        const save = async (values) => {
+          error.textContent = "";
+          try {
+            apply(await call("/api/mvr/type", { type: t.type, mode: t.mode, ...values }));
+          } catch (err) {
+            error.textContent = err.message;
+          }
+        };
+        for (const [key, label] of [["dim", "Dimmer"], ["rgb", "RGB"], ["shutter", "Shutter"]]) {
+          const wrap = el("label");
+          const input = el("input", "num");
+          input.type = "number";
+          input.min = "1";
+          input.max = key === "rgb" ? "510" : "512";
+          input.step = "1";
+          input.inputMode = "numeric";
+          input.placeholder = "–";
+          input.value = current[key] || "";
+          input.setAttribute("aria-label", `${label}-Kanal von ${t.type}, ${t.mode}`);
+          input.addEventListener("focus", () => input.select());
+          input.addEventListener("change", () => {
+            input.blur(); // gibt die Liste zum Neuaufbau frei
+            save({ dim: Number(inputs.dim.value) || null, rgb: Number(inputs.rgb.value) || null, shutter: Number(inputs.shutter.value) || null });
+          });
+          inputs[key] = input;
+          wrap.append(label, input);
+          fields.append(wrap);
+        }
+        li.append(name, fields);
+        if (t.manual) {
+          const reset = el("button", "btn quiet");
+          reset.type = "button";
+          reset.textContent = "Zurück zur Datei";
+          reset.setAttribute("aria-label", `Kanäle von ${t.type}, ${t.mode} wieder aus der Datei nehmen`);
+          reset.addEventListener("click", () => save({ dim: null, rgb: null, shutter: null }));
+          li.append(reset);
+        }
+        li.append(error);
+        return li;
+      })
+    );
   }
 
   /** Liste aller Fixtures des Imports zum Nachschlagen der Fixture-IDs. */
@@ -581,7 +702,62 @@
     });
 
     split.append(mode, sizeWrap, result);
-    li.append(led, name, remove, split, error);
+
+    // Preset, das der Strip nach dem Freigeben zeigt
+    const after = el("div", "device-after");
+    const presetLabel = el("label");
+    presetLabel.htmlFor = `preset-${device.id}`;
+    presetLabel.textContent = "Nach dem Freigeben";
+    const preset = el("select", "select");
+    preset.id = `preset-${device.id}`;
+    const presetOption = (value, text) => {
+      const o = el("option");
+      o.value = value;
+      o.textContent = text;
+      return o;
+    };
+    const chosen = device.preset;
+    const known = Boolean(chosen) && device.presets.some((p) => p.id === chosen.id);
+    preset.append(presetOption("", "Kein Preset"));
+    if (chosen && !known) preset.append(presetOption(String(chosen.id), `${chosen.name} (nicht mehr auf dem Gerät)`));
+    for (const p of device.presets) preset.append(presetOption(String(p.id), p.name));
+    preset.value = chosen ? String(chosen.id) : "";
+
+    const presetTest = el("button", "btn");
+    presetTest.type = "button";
+    presetTest.textContent = "Jetzt abrufen";
+    presetTest.disabled = !chosen;
+    presetTest.setAttribute("aria-label", `Preset auf ${device.name} jetzt abrufen`);
+    const presetReload = el("button", "btn quiet");
+    presetReload.type = "button";
+    presetReload.textContent = "Presets neu einlesen";
+    presetReload.setAttribute("aria-label", `Presets von ${device.name} neu einlesen`);
+
+    /** Schickt eine Änderung für dieses Gerät; Fehler stehen in seiner Zeile. */
+    const send = async (path, body, button) => {
+      error.textContent = "";
+      if (button) button.disabled = true;
+      try {
+        const result = await call(path, body);
+        if (result && result.wled) apply(result);
+        return true;
+      } catch (err) {
+        error.textContent = err.message;
+        return false;
+      } finally {
+        if (button && button.isConnected) button.disabled = false;
+      }
+    };
+    preset.addEventListener("change", async () => {
+      const ok = await send("/api/wled/preset", { id: device.id, preset: preset.value === "" ? null : Number(preset.value) });
+      // Abgelehnt: wieder anzeigen, was gilt.
+      if (!ok) preset.value = chosen ? String(chosen.id) : "";
+    });
+    presetTest.addEventListener("click", () => send("/api/wled/preset/test", { id: device.id }, presetTest));
+    presetReload.addEventListener("click", () => send("/api/wled/presets", { id: device.id }, presetReload));
+    after.append(presetLabel, preset, presetTest, presetReload);
+
+    li.append(led, name, remove, split, after, error);
     return li;
   }
 
@@ -763,6 +939,7 @@
     const ble = S.status.ble;
     $("sig-ble").hidden = !ble;
     if (ble) setSignal($("sig-ble"), ble.state, ble.text);
+    renderHaNote();
     for (const [id, row] of bleRows) {
       const s = (S.status.bleStates || {})[id] || { state: "off", text: "" };
       row.li.dataset.state = s.state;
@@ -949,6 +1126,11 @@
   });
 
   $("mvr-list").addEventListener("click", () => toggleExport($("mvr-fixtures").hidden));
+  $("mvr-types-toggle").addEventListener("click", () => {
+    const open = $("mvr-types").hidden;
+    $("mvr-types").hidden = !open;
+    $("mvr-types-toggle").setAttribute("aria-expanded", String(open));
+  });
   twoStep($("mvr-remove"), "Wirklich entfernen?", () => change("/api/mvr/remove", {}, $("mvr-remove")));
 
   for (const id of ["mode-auto", "mode-always"]) {
@@ -992,6 +1174,35 @@
       msg.textContent = err.message;
     }
     $("scene-test").disabled = !S.scene;
+  });
+
+  // Szene aus Home Assistant nach dem Freigeben
+  $("ha-scene").addEventListener("change", async (e) => {
+    $("ha-scene-msg").textContent = "";
+    e.target.blur(); // gibt die Auswahl für den Neuaufbau frei
+    if (!(await change("/api/ha/scene", { id: e.target.value || null }))) render();
+  });
+  $("ha-scene-reload").addEventListener("click", async () => {
+    const msg = $("ha-scene-msg");
+    msg.textContent = "";
+    $("ha-scene-reload").disabled = true;
+    try {
+      apply(await call("/api/ha/scenes/refresh", {}));
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    $("ha-scene-reload").disabled = false;
+  });
+  $("ha-scene-test").addEventListener("click", async () => {
+    const msg = $("ha-scene-msg");
+    msg.textContent = "";
+    $("ha-scene-test").disabled = true;
+    try {
+      await call("/api/ha/scene/test", {});
+    } catch (err) {
+      msg.textContent = err.message;
+    }
+    $("ha-scene-test").disabled = !(S.ha && S.ha.scene);
   });
 
   twoStep($("unpair"), "Wirklich trennen?", () => change("/api/bridge/unpair", {}, $("unpair")));

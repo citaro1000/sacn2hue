@@ -19,6 +19,7 @@ class ImportError extends Error {
   }
 }
 
+const TYPES_HINT = "Unter „Fixture-Typen“ kannst du die Kanäle eintragen.";
 const SPLIT_TEXT = "Rot, Grün und Blau liegen nicht auf drei Kanälen hintereinander (zum Beispiel bei 16 Bit)";
 
 /** Schreibt Nummern einheitlich: "007" und "7" meinen dasselbe Fixture. */
@@ -102,6 +103,80 @@ function checkImport(body) {
   return { file: text(body.file, 120) || "MVR-Datei", provider: text(body.provider, 80), at: Date.now(), fixtures };
 }
 
+// ------------------------------------------------------------ Fixture-Typen
+// Nicht jede Datei nennt die Kanäle ihrer Fixture-Typen; manche Programme
+// schreiben nur einen Dimmer hinein. Für solche Fälle lässt sich je Typ und
+// Modus von Hand festlegen, auf welchem Kanal des Geräts Dimmer, RGB und
+// Shutter liegen. Das gilt dann für alle Fixtures dieses Typs, in jedem Import.
+
+const typeKey = (type, mode) => `${type}\n${mode}`;
+
+/**
+ * Prüft eine von Hand eingetragene Kanalbelegung.
+ * @param {object} body { dim, rgb, shutter }: Kanal im Gerät ab 1, leer oder 0 = gibt es nicht
+ * @returns {{dim:number,rgb:number,shutter:number}|null} null, wenn nichts eingetragen ist
+ */
+function checkLayout(body) {
+  const read = (value, label, max) => {
+    if (value === null || value === undefined || value === "" || value === 0) return 0;
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1 || n > max) {
+      throw new ImportError("bad_layout", `${label}: Der Kanal im Gerät ist eine ganze Zahl von 1 bis ${max}.`);
+    }
+    return n;
+  };
+  const layout = { dim: read(body.dim, "Dimmer", 512), rgb: read(body.rgb, "RGB", 510), shutter: read(body.shutter, "Shutter", 512) };
+  return layout.dim || layout.rgb || layout.shutter ? layout : null;
+}
+
+/** Bringt gespeicherte Kanalbelegungen in Form und verwirft Unbrauchbares. */
+function cleanTypes(types) {
+  const out = {};
+  if (!types || typeof types !== "object") return out;
+  for (const [key, value] of Object.entries(types)) {
+    try {
+      const layout = checkLayout(value || {});
+      if (layout && key.includes("\n")) out[key] = layout;
+    } catch (_) {}
+  }
+  return out;
+}
+
+/** Was die Datei über einen Typ sagt: Kanäle im Gerät, oder die Zahl der Subfixtures. */
+function fileLayout(fixture) {
+  const cells = decodeCells(fixture.cells);
+  if (cells.length !== 1 || !fixture.address) return { layout: null, parts: cells.length };
+  const relative = (absolute) => {
+    const n = absolute ? absolute - fixture.address + 1 : 0;
+    return n >= 1 && n <= 512 ? n : 0;
+  };
+  return { layout: { dim: relative(cells[0][0]), rgb: relative(cells[0][1]), shutter: relative(cells[0][2]) }, parts: 1 };
+}
+
+/**
+ * Die Fixture-Typen eines Imports für die Oberfläche.
+ * @returns {Array<{type:string,mode:string,count:number,file:?object,parts:number,manual:?object}>}
+ */
+function listTypes(mvr, types) {
+  const seen = new Map();
+  for (const fixture of mvr.fixtures) {
+    const key = typeKey(fixture.type, fixture.mode);
+    let entry = seen.get(key);
+    if (!entry) {
+      entry = { type: fixture.type, mode: fixture.mode, count: 0, file: null, parts: 0, manual: types[key] || null };
+      seen.set(key, entry);
+    }
+    entry.count += 1;
+    // Das erste gepatchte Fixture des Typs zeigt, was die Datei hergibt.
+    if (!entry.file && entry.parts === 0 && fixture.address) {
+      const { layout, parts } = fileLayout(fixture);
+      entry.file = layout;
+      entry.parts = parts;
+    }
+  }
+  return [...seen.values()].sort((a, b) => b.count - a.count || a.type.localeCompare(b.type, "de") || a.mode.localeCompare(b.mode, "de"));
+}
+
 /** Prüft einen gespeicherten Import beim Laden der Einstellungen. */
 function validStored(mvr) {
   return Boolean(
@@ -126,22 +201,23 @@ function unusable(fixture) {
     case "unpatched":
       return `${n} hat im Export keine DMX-Adresse.`;
     case "no_type":
-      return `Zu ${n} fehlt der Fixture-Typ in der Datei.`;
+      return `Zu ${n} fehlt der Fixture-Typ in der Datei. ${TYPES_HINT}`;
     case "no_mode":
-      return `Den Modus „${fixture.mode}“ von ${n} gibt es im Fixture-Typ nicht.`;
+      return `Den Modus „${fixture.mode}“ von ${n} gibt es im Fixture-Typ nicht. ${TYPES_HINT}`;
     case "rgb_split":
-      return `${n} lässt sich nicht übernehmen: ${SPLIT_TEXT}.`;
+      return `${n} lässt sich nicht übernehmen: ${SPLIT_TEXT}. ${TYPES_HINT}`;
     default:
-      return `${n} hat weder Dimmer noch RGB.`;
+      return `${n} hat laut Datei weder Dimmer noch RGB. ${TYPES_HINT}`;
   }
 }
 
 /**
  * Sucht zu einer Fixture-ID die Adressen im Import.
  * @param {Map<string,object>} index Fixture-ID -> Fixture
+ * @param {object} [types] von Hand eingetragene Kanalbelegungen je Typ und Modus
  * @returns {{status:"none"}|{status:"problem",text:string}|{status:"ok",fixture:object,entry:object,hint:string}}
  */
-function resolve(index, fid) {
+function resolve(index, fid, types = {}) {
   if (!fid) return { status: "none" };
   const problem = (message) => ({ status: "problem", text: message });
 
@@ -156,7 +232,11 @@ function resolve(index, fid) {
   }
   if (!fixture) return problem(`Im Export gibt es kein Fixture ${fid}.`);
 
-  const cells = decodeCells(fixture.cells);
+  // Eine von Hand eingetragene Kanalbelegung geht dem vor, was in der Datei steht.
+  const manual = types[typeKey(fixture.type, fixture.mode)];
+  if (manual && !fixture.address) return problem(unusable({ ...fixture, note: "unpatched" }));
+  const at = (channel) => (channel ? fixture.address + channel - 1 : 0);
+  const cells = manual ? [[at(manual.dim), at(manual.rgb), at(manual.shutter)]] : decodeCells(fixture.cells);
   if (cells.length === 0) return problem(unusable(fixture));
   if (sub === null && cells.length > 1) {
     return problem(`Fixture ${fixture.id} hat ${cells.length} Subfixtures. Schreib ${fixture.id}.1 bis ${fixture.id}.${cells.length}.`);
@@ -179,11 +259,12 @@ function resolve(index, fid) {
   }
   if (!entry.dim && !entry.rgb) {
     if (misfit) return problem(`Die Adresse von Fixture ${fid} passt nicht in ein Universum.`);
-    return problem(unusable({ ...fixture, id: fid, note: fixture.note === "rgb_split" ? "rgb_split" : "no_channels" }));
+    return problem(unusable({ ...fixture, id: fid, note: fixture.note === "rgb_split" && !manual ? "rgb_split" : "no_channels" }));
   }
   let hint = "";
-  if (!entry.rgb && fixture.note === "rgb_split") hint = `Nur Dimmer: ${SPLIT_TEXT}.`;
-  else if (misfit) hint = "Ein Teil der Adressen passt nicht in ein Universum und fehlt.";
+  if (misfit) hint = "Ein Teil der Adressen passt nicht in ein Universum und fehlt.";
+  else if (!entry.rgb && !manual && fixture.note === "rgb_split") hint = `Nur Dimmer: ${SPLIT_TEXT}. ${TYPES_HINT}`;
+  else if (!entry.rgb && !manual) hint = `Nur Dimmer: Der Fixture-Typ in der Datei nennt keine Farbkanäle. ${TYPES_HINT}`;
   return {
     status: "ok",
     fixture: { id: fixture.id, name: fixture.name, type: fixture.type, mode: fixture.mode },
@@ -210,13 +291,13 @@ const sameEntry = (a, b) => Boolean(b) && sameAddress(a.dim, b.dim) && sameAddre
  * @param {Array<{key:string}>} items alle Lampen und Gruppen
  * @param {object} patch aktueller Patch
  */
-function overview(mvr, fids, items, patch) {
+function overview(mvr, fids, items, patch, types = {}) {
   const index = buildIndex(mvr);
   const rows = {};
   let matched = 0;
   let open = 0;
   for (const item of items) {
-    const row = resolve(index, fids[item.key]);
+    const row = resolve(index, fids[item.key], types);
     if (row.status === "ok") {
       matched += 1;
       row.applied = sameEntry(row.entry, patch[item.key]);
@@ -230,6 +311,9 @@ function overview(mvr, fids, items, patch) {
     at: mvr.at,
     count: mvr.fixtures.length,
     usable: mvr.fixtures.filter((f) => f.cells !== "").length,
+    // Fixtures mit Fixture-ID. Ohne die lässt sich nichts zuordnen.
+    ids: index.size,
+    types: listTypes(mvr, types),
     rows,
     matched,
     open,
@@ -264,11 +348,11 @@ function listFixtures(mvr) {
  * Überträgt die Adressen aller zugeordneten Lampen in den Patch.
  * @returns {number} Anzahl der Lampen, deren Patch sich geändert hat
  */
-function applyImport(mvr, fids, items, patch) {
+function applyImport(mvr, fids, items, patch, types = {}) {
   const index = buildIndex(mvr);
   let changed = 0;
   for (const item of items) {
-    const row = resolve(index, fids[item.key]);
+    const row = resolve(index, fids[item.key], types);
     if (row.status !== "ok" || sameEntry(row.entry, patch[item.key])) continue;
     patch[item.key] = row.entry;
     changed += 1;
@@ -276,4 +360,4 @@ function applyImport(mvr, fids, items, patch) {
   return changed;
 }
 
-module.exports = { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, listFixtures, validStored, cleanId, ImportError, MAX_FIXTURES };
+module.exports = { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, listFixtures, validStored, checkLayout, cleanTypes, listTypes, typeKey, cleanId, ImportError, MAX_FIXTURES };

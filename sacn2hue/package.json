@@ -1,6 +1,6 @@
 {
   "name": "sacn2hue",
-  "version": "1.7.0",
+  "version": "1.9.0",
   "description": "Empfängt sACN (E1.31) und steuert Philips-Hue-Lampen über den Entertainment-Stream der Hue Bridge. Mit Weboberfläche zum Patchen.",
   "main": "src/index.js",
   "scripts": {

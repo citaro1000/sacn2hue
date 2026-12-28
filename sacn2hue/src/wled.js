@@ -88,6 +88,39 @@ async function probe(host) {
   };
 }
 
+/**
+ * Liest die Presets eines WLED-Geräts: das, was WLED statt Szenen kennt.
+ * @returns {Promise<{id:number,name:string}[]>}
+ */
+async function getPresets(host) {
+  const data = await getJson(host, "/presets.json", 5000);
+  if (!data || typeof data !== "object") return [];
+  return Object.entries(data)
+    .map(([key, value]) => ({ id: Number(key), value }))
+    .filter((p) => Number.isInteger(p.id) && p.id >= 1 && p.id <= 250 && p.value && typeof p.value === "object" && Object.keys(p.value).length > 0)
+    .sort((a, b) => a.id - b.id)
+    .map((p) => ({ id: p.id, name: typeof p.value.n === "string" && p.value.n.trim() ? p.value.n.trim().slice(0, 40) : `Preset ${p.id}` }));
+}
+
+/** Ruft ein Preset ab, so wie ein Tipp darauf in der Oberfläche von WLED. */
+function applyPreset(host, id) {
+  const { hostname, port } = splitHost(host);
+  const payload = Buffer.from(JSON.stringify({ ps: id }));
+  return new Promise((resolve, reject) => {
+    const fail = () => reject(new WledError("unreachable", `Unter ${host} antwortet kein WLED-Gerät.`));
+    const req = http.request(
+      { hostname, port, path: "/json/state", method: "POST", timeout: 3000, headers: { "Content-Type": "application/json", "Content-Length": payload.length } },
+      (res) => {
+        res.resume();
+        res.on("end", () => (res.statusCode < 400 ? resolve() : reject(new WledError("refused", `Das WLED-Gerät unter ${host} nimmt das Preset nicht an (HTTP ${res.statusCode}).`))));
+      }
+    );
+    req.on("timeout", () => req.destroy(new Error("timeout")));
+    req.on("error", fail);
+    req.end(payload);
+  });
+}
+
 /** Sucht WLED-Geräte im lokalen Netz. */
 async function discover() {
   const addresses = await mdnsSearch("_wled");
@@ -101,6 +134,9 @@ function newDevice(info) {
     ...info,
     // Aufteilung: "all" ein Stück, "size" gleich große Gruppen, "segments" wie in WLED angelegt
     grouping: { mode: "all", size: 10 },
+    // Presets des Geräts und das, das nach dem Freigeben abgerufen wird
+    presets: [],
+    preset: null,
   };
 }
 
@@ -201,9 +237,12 @@ class WledOutput {
 }
 
 module.exports = {
+  REALTIME_TIMEOUT_S,
   WledError,
   WledOutput,
   probe,
+  getPresets,
+  applyPreset,
   discover,
   newDevice,
   checkGrouping,

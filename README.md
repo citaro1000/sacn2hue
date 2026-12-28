@@ -4,8 +4,9 @@ Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen, WLED-Strips und
 einfache Bluetooth-Lampen (Triones, LEDBLE, LEDBlue, QHM, Dream). Jede Lampe
 und jede Gruppe eines Strips ist ein Gerät mit Dimmer, RGB und Shutter. Alle drei Adressen patchst du getrennt in der Weboberfläche oder
 übernimmst sie aus dem Patch von grandMA3 (MVR-Export). Über den
-Shutter-Kanal können die Geräte stroben. Gibt sacn2hue die Hue-Lampen wieder
-frei, kann es eine Szene der Bridge auslösen.
+Shutter-Kanal können die Geräte stroben. Gibt sacn2hue die Geräte wieder
+frei, kann es eine Szene der Bridge, ein Preset je WLED-Strip und eine Szene
+aus Home Assistant auslösen.
 
 Läuft als App in Home Assistant (früher: Add-on) oder als Dienst auf einem
 Raspberry Pi 3B oder 4B, außerdem auf jedem Rechner mit Node.js ab Version 18.
@@ -16,7 +17,8 @@ Die Bedienung beschreibt die [Anleitung](sacn2hue/DOCS.md).
 > verschlüsselter Stream) ist gegen eine simulierte Bridge getestet. An einer
 > echten Hue Bridge lief das Programm noch nicht, die WLED-Ausgabe nur an einem
 > simulierten Gerät, der Import aus grandMA3 noch mit keiner Datei aus dem Pult,
-> die Bluetooth-Ausgabe nur gegen einen nachgebauten Bluetooth-Dienst. Auch der Bau der App in
+> die Bluetooth-Ausgabe nur gegen einen nachgebauten Bluetooth-Dienst, die Szene
+> aus Home Assistant nur gegen ein nachgebautes Home Assistant. Auch der Bau der App in
 > Home Assistant ist noch nicht erprobt; der Betrieb hinter dem Ingress ist nur
 > nachgestellt. Rechne beim ersten Aufbau mit Nacharbeit.
 
@@ -100,7 +102,9 @@ WLED-Gerät (`node tools/mock-wled.js`, Adresse für die Oberfläche
 `127.0.0.1:8081`) und ein sACN-Testsender. `node tools/make-mvr.js` schreibt
 eine MVR-Datei, mit der sich der Import aus grandMA3 ohne Pult ausprobieren
 lässt. `tools/mock-bluez.js` stellt einen Bluetooth-Dienst mit ein paar Lampen
-nach; wie man ihn startet, steht am Anfang der Datei. Die simulierte Bridge braucht das Programm `openssl`. Die
+nach; wie man ihn startet, steht am Anfang der Datei. `tools/mock-ha.js` ist
+ein nachgebautes Home Assistant mit drei Szenen, auch dort steht der Start am
+Anfang der Datei. Das simulierte WLED-Gerät bringt ein paar Presets mit. Die simulierte Bridge braucht das Programm `openssl`. Die
 Befehle laufen im Unterordner `sacn2hue`, einmalig vorher `npm install`.
 
 ```bash
@@ -152,9 +156,10 @@ src/sacn.js         sACN-Empfänger
 src/engine.js       Patch: DMX-Werte zu Lampenfarben, Start und Stopp des Streams
 src/hue-api.js      Bridge suchen, koppeln, Bereiche lesen
 src/hue-stream.js   Verschlüsselter Entertainment-Stream (DTLS)
-src/wled.js         WLED-Geräte lesen, in Gruppen teilen, per UDP ansteuern
+src/wled.js         WLED-Geräte lesen, in Gruppen teilen, per UDP ansteuern, Presets abrufen
 src/mdns.js         Gerätesuche im Netz
 src/ble.js          Bluetooth-Lampen: Verbindungen halten, Farben senden
+src/ha.js           Home Assistant: Szenen lesen und auslösen
 src/ledble.js       Protokoll der Bluetooth-Lampen (wie in led-ble)
 src/bluez.js        Zugriff auf den Bluetooth-Dienst BlueZ
 src/dbus.js         Kleiner D-Bus-Client ohne fremde Pakete

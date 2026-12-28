@@ -33,6 +33,9 @@ const SEGMENTS = opt("segments", `0-${LEDS}`)
 const pixels = new Uint8Array(LEDS * 3);
 let live = false;
 let liveUntil = 0;
+let lastPacket = 0;
+// Führt gerade das Pult den Strip? Wie bei WLED endet das von selbst, wenn keine Daten mehr kommen.
+const isLive = () => live && Date.now() <= liveUntil;
 let packets = 0;
 let flashes = 0;
 let firstLit = false;
@@ -42,16 +45,48 @@ const info = () => ({
   leds: { count: LEDS, rgbw: false, fps: 0, pwr: 0, maxpwr: 0, maxseg: 32 },
   name: NAME,
   udpport: UDP_PORT,
-  live,
+  live: isLive(),
   arch: "simuliert",
   mac: "000000000000",
 });
-const state = () => ({ on: true, bri: 255, seg: SEGMENTS });
+let preset = -1;
+const state = () => ({ on: true, bri: 255, ps: preset, seg: SEGMENTS });
+const PRESETS = {
+  0: {},
+  1: { n: "Abendlicht", on: true, bri: 120, seg: [{ col: [[255, 140, 40]] }] },
+  2: { n: "Putzlicht", on: true, bri: 255, seg: [{ col: [[255, 255, 255]] }] },
+  5: { on: true, bri: 60 },
+  7: { n: "Aus", on: false },
+};
 
 http
   .createServer((req, res) => {
-    const routes = { "/json/info": info, "/json/state": state, "/json/si": () => ({ state: state(), info: info() }), "/json": () => ({ state: state(), info: info() }) };
-    const make = routes[req.url.split("?")[0]];
+    const routes = { "/json/info": info, "/json/state": state, "/json/si": () => ({ state: state(), info: info() }), "/json": () => ({ state: state(), info: info() }), "/presets.json": () => PRESETS };
+    const url = req.url.split("?")[0];
+    if (req.method === "POST" && (url === "/json/state" || url === "/json")) {
+      // Wie WLED: Ein Stück des Zustands kommt als JSON, hier zählt nur das Preset.
+      const chunks = [];
+      req.on("data", (c) => chunks.push(c));
+      req.on("end", () => {
+        let body = {};
+        try {
+          body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        } catch (_) {}
+        if (Number.isInteger(body.ps)) {
+          if (!PRESETS[body.ps] || body.ps === 0) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            return res.end(JSON.stringify({ error: 4 }));
+          }
+          preset = body.ps;
+          const since = lastPacket ? `, ${((Date.now() - lastPacket) / 1000).toFixed(1).replace(".", ",")} s nach dem letzten Paket` : "";
+          console.log(`Preset ${preset} abgerufen: ${PRESETS[preset].n || "ohne Namen"}${since}${isLive() ? " (der Strip gehört noch dem Pult)" : ""}`);
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ success: true }));
+      });
+      return;
+    }
+    const make = routes[url];
     if (!make) {
       res.writeHead(404).end();
       return;
@@ -78,6 +113,7 @@ socket.on("message", (msg) => {
   // Wie das echte WLED: Beim Eintritt in den Echtzeit-Betrieb ist der Strip schwarz.
   if (!live) pixels.fill(0);
   live = true;
+  lastPacket = Date.now();
   liveUntil = msg[1] === 255 ? Infinity : Date.now() + msg[1] * 1000;
   const n = Math.min(Math.floor(data.length / 3), LEDS - start);
   if (n > 0) pixels.set(data.subarray(0, n * 3), start * 3);

@@ -20,6 +20,14 @@ test("Versionsnummer steht überall gleich", () => {
   assert.ok(read("CHANGELOG.md").includes(`## ${version}`), "Eintrag im CHANGELOG");
 });
 
+test("die App-Beschreibung verlangt die Zugriffe, die das Programm braucht", () => {
+  const config = read("config.yaml");
+  // sACN per Multicast, Bluetooth über den D-Bus, Szenen aus Home Assistant
+  for (const key of ["host_network", "host_dbus", "homeassistant_api"]) {
+    assert.match(config, new RegExp(`^${key}: true$`, "m"), key);
+  }
+});
+
 test("Port der Oberfläche stimmt zwischen App-Beschreibung und Dockerfile überein", () => {
   const ingressPort = /^ingress_port: (\d+)$/m.exec(read("config.yaml"))[1];
   const port = /PORT=(\d+)/.exec(read("Dockerfile"))[1];

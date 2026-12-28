@@ -1,5 +1,18 @@
 # Änderungen
 
+## 1.9.0
+
+- WLED: Je Gerät lässt sich ein Preset wählen, das der Strip nach dem Freigeben zeigt. Abgerufen wird es, sobald das sACN ausbleibt oder die Ausgabe ausgeschaltet wird, und nur bei Strips, die vorher Daten bekommen haben.
+- Szene aus Home Assistant nach dem Freigeben: gilt für Hue-Lampen, WLED-Strips und Bluetooth-Lampen. So bekommen auch Bluetooth-Lampen ihr Licht für danach, wenn sie in Home Assistant eingerichtet sind. Die Szene wählst du unter „Wenn kein sACN anliegt“; sie gehört zum Projekt.
+- Die App braucht dafür Zugriff auf Home Assistant. Home Assistant zeigt die neue Berechtigung beim Update an.
+- Auf dem Pi: Adresse und Token von Home Assistant stehen in `/etc/sacn2hue.env`. Dafür `sudo ./install.sh` noch einmal ausführen.
+
+## 1.8.0
+
+- Patch-Import: Unter „Fixture-Typen“ lässt sich je Typ und Modus von Hand festlegen, auf welchem Kanal Dimmer, RGB und Shutter liegen. Das hilft bei Dateien, deren Fixture-Typen nur einen Dimmer nennen, und bei RGB mit 16 Bit. Die Einträge gelten für alle Projekte und spätere Importe.
+- Der Import nennt das Programm, aus dem die Datei stammt, und sagt es ausdrücklich, wenn kein Fixture eine Fixture-ID hat.
+- Fehlen einem Fixture die Farbkanäle, steht der Grund jetzt daneben.
+
 ## 1.7.0
 
 - Bluetooth-Lampen als dritte Ausgabe: LED-Controller und Birnen, die auch die Bibliothek led-ble kennt (Triones, LEDBLE, LEDBlue, QHM, Dream). In der Nähe suchen, hinzufügen und wie eine Hue-Lampe patchen, mit Dimmer, RGB und Shutter.

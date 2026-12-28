@@ -18,7 +18,7 @@ function tempDir() {
  * @param {object} [options.wledApi] Attrappe für den Zugriff auf WLED-Geräte
  * @param {object} [options.dmx] Universum -> Uint8Array mit anliegenden Werten
  */
-async function serve({ wledApi = null, dmx = {}, api = {}, ble = null } = {}) {
+async function serve({ wledApi = null, dmx = {}, api = {}, ble = null, ha = null } = {}) {
   const config = new Config(tempDir());
   config.data.bridge = { ip: "10.0.0.2", name: "Bridge", id: "b" };
   config.data.areas = [
@@ -43,7 +43,7 @@ async function serve({ wledApi = null, dmx = {}, api = {}, ble = null } = {}) {
   };
   const sent = []; // was an WLED-Geräte ging: { device, pixels }
   const wled = { send: (device, pixels) => sent.push({ device, pixels: Uint8Array.from(pixels) }) };
-  const engine = new Engine({ config, sacn, stream, api, wled, wledApi, ble });
+  const engine = new Engine({ config, sacn, stream, api, wled, wledApi, ble, ha });
   engine._schedule = () => {}; // kein Zeitgeber: Tests rufen tick() selbst auf
 
   const restarts = []; // je Änderung: wurde ein Neuaufbau des Streams verlangt?
@@ -53,7 +53,7 @@ async function serve({ wledApi = null, dmx = {}, api = {}, ble = null } = {}) {
     original(options);
   };
 
-  const server = createServer({ config, engine, stream, api, wledApi, ble, publicDir: path.join(__dirname, "..", "public"), version: "test" });
+  const server = createServer({ config, engine, stream, api, wledApi, ble, ha, publicDir: path.join(__dirname, "..", "public"), version: "test" });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   const post = (urlPath, body = {}) =>

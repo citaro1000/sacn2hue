@@ -100,6 +100,8 @@ function fakeWled(infoByIp) {
       if (!infoByIp[ip]) throw new wledApi.WledError("unreachable", `Unter ${ip} antwortet kein WLED-Gerät.`);
       return { ...infoByIp[ip], segments: infoByIp[ip].segments.map((s) => ({ ...s })) };
     },
+    getPresets: async () => [],
+    applyPreset: async () => {},
     WledError: wledApi.WledError,
   };
 }

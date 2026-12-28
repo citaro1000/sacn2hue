@@ -5,7 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
-const { validStored } = require("./mvr-import");
+const { validStored, cleanTypes } = require("./mvr-import");
 
 const DEFAULTS = {
   // { ip, id, name, username, clientkey, appId }
@@ -16,10 +16,17 @@ const DEFAULTS = {
 
   // Zuletzt von der Bridge gelesene Szenen: { id, name, group }
   scenes: [],
+  // Zuletzt aus Home Assistant gelesene Szenen, in derselben Form
+  haScenes: [],
 
   // WLED-Geräte: { id, ip, name, count, udpPort, version, segments, grouping }.
   // Gelten wie die Bridge für alle Projekte.
   wled: [],
+
+  // Von Hand eingetragene Kanalbelegungen von Fixture-Typen für den Import aus
+  // grandMA3: "Typ\nModus" -> { dim, rgb, shutter } als Kanal im Gerät, 0 = fehlt.
+  // Gelten für alle Projekte.
+  types: {},
 
   // Bluetooth-Lampen: { id, address, name }. Gelten ebenfalls für alle Projekte.
   ble: [],
@@ -40,6 +47,8 @@ const DEFAULTS = {
   // Szene der Bridge, die nach dem Freigeben der Lampen ausgelöst wird:
   // { id, name, group } oder null
   scene: null,
+  // Szene aus Home Assistant, die nach dem Freigeben ausgelöst wird
+  haScene: null,
 
   settings: {
     enabled: true,
@@ -139,8 +148,12 @@ class Config {
       w.name = String(w.name || "WLED");
       w.segments = Array.isArray(w.segments) ? w.segments : [];
       w.grouping = { mode: "all", size: 10, ...(w.grouping || {}) };
+      w.presets = (Array.isArray(w.presets) ? w.presets : []).filter((p) => p && Number.isInteger(p.id)).map((p) => ({ id: p.id, name: String(p.name || `Preset ${p.id}`) }));
+      w.preset = w.preset && Number.isInteger(w.preset.id) ? { id: w.preset.id, name: String(w.preset.name || `Preset ${w.preset.id}`) } : null;
     }
     d.scenes = (Array.isArray(d.scenes) ? d.scenes : []).map(cleanScene).filter(Boolean);
+    d.haScenes = (Array.isArray(d.haScenes) ? d.haScenes : []).map(cleanScene).filter(Boolean);
+    d.types = cleanTypes(d.types);
     d.ble = (Array.isArray(d.ble) ? d.ble : [])
       .filter((b) => b && typeof b.id === "string" && typeof b.address === "string")
       .map((b) => ({ id: b.id, address: b.address, name: String(b.name || "Bluetooth-Lampe") }));
@@ -154,6 +167,7 @@ class Config {
       p.fids = p.fids && typeof p.fids === "object" ? p.fids : {};
       p.mvr = validStored(p.mvr) ? p.mvr : null;
       p.scene = cleanScene(p.scene);
+      p.haScene = cleanScene(p.haScene);
     }
     if (d.projects.length === 0) {
       d.projects.push({
@@ -165,6 +179,7 @@ class Config {
         fids: {},
         mvr: null,
         scene: null,
+        haScene: null,
       });
     }
     if (!d.projects.some((p) => p.id === d.projectId)) d.projectId = d.projects[0].id;
@@ -185,6 +200,7 @@ class Config {
     d.fids = project.fids;
     d.mvr = project.mvr;
     d.scene = project.scene;
+    d.haScene = project.haScene;
   }
 
   /** Trägt den Arbeitsstand ins gewählte Projekt zurück. */
@@ -197,6 +213,7 @@ class Config {
     project.fids = d.fids;
     project.mvr = d.mvr;
     project.scene = d.scene;
+    project.haScene = d.haScene;
   }
 
   _checkName(name, exceptId) {
@@ -247,6 +264,7 @@ class Config {
       fids: copy ? clone(current.fids) : {},
       mvr: copy ? clone(current.mvr) : null,
       scene: clone(current.scene),
+      haScene: clone(current.haScene),
     };
     this.data.projects.push(project);
     this._useProject(project);
