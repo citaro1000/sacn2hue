@@ -3,6 +3,7 @@
   "use strict";
 
   const { parseAddress, formatAddress } = window.Address;
+  const Mvr = window.Mvr;
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls) => {
     const node = document.createElement(tag);
@@ -28,6 +29,9 @@
   let projectMode = null; // offenes Formular: "new", "rename" oder keines
   let rows = new Map(); // Lampenschlüssel -> Elemente der Zeile
   let rowsFor = "";
+  let matchRows = new Map(); // Lampenschlüssel -> Zeile im Abgleich mit grandMA3
+  let matchFor = "";
+  let exportFor = 0; // Import, dessen Fixtures gerade aufgelistet sind
   let universesHtml = "";
   let refreshing = false;
   let toastTimer = null;
@@ -190,6 +194,7 @@
 
     renderRows(S.fixtures);
     renderScope();
+    renderMatch();
     renderDevices();
 
     // Verhalten ohne Signal
@@ -242,28 +247,214 @@
     }
   }
 
-  /** Auswahl, worauf sich „Fortlaufend patchen“ und „Patch leeren“ beziehen. */
+  /** Auswahl, worauf sich die Sammelaktionen unter dem Patch und unter dem Import beziehen. */
   function renderScope() {
     const groups = S.fixtures.filter((g) => g.items.length > 0);
     const signature = groups.map((g) => g.id + "=" + g.title).join("|");
-    const select = $("scope");
-    if (signature !== scopeShown) {
-      scopeShown = signature;
-      const keep = select.value;
-      const options = [["all", "Alles"], ...groups.map((g) => [g.id, g.title])];
-      select.replaceChildren(
-        ...options.map(([value, text]) => {
-          const o = el("option");
-          o.value = value;
-          o.textContent = text;
-          return o;
-        })
-      );
-      select.value = options.some(([value]) => value === keep) ? keep : "all";
+    const rebuild = signature !== scopeShown;
+    scopeShown = signature;
+    for (const [id, wrap] of [["scope", "scope-wrap"], ["mvr-scope", "mvr-scope-wrap"]]) {
+      const select = $(id);
+      if (rebuild) {
+        const keep = select.value;
+        const options = [["all", "Alles"], ...groups.map((g) => [g.id, g.title])];
+        select.replaceChildren(
+          ...options.map(([value, text]) => {
+            const o = el("option");
+            o.value = value;
+            o.textContent = text;
+            return o;
+          })
+        );
+        select.value = options.some(([value]) => value === keep) ? keep : "all";
+      }
+      // Bei nur einer Liste gibt es nichts auszuwählen.
+      $(wrap).hidden = groups.length < 2;
+      if (groups.length < 2) select.value = "all";
     }
-    // Bei nur einer Liste gibt es nichts auszuwählen.
-    $("scope-wrap").hidden = groups.length < 2;
-    if (groups.length < 2) select.value = "all";
+  }
+
+  // ------------------------------------------------- Patch aus grandMA3
+
+  /** Abgleich mit dem Import: je Gerät die Fixture-ID und das Fixture, das dazu im Export steht. */
+  function renderMatch() {
+    const m = S.mvr;
+    $("mvr").hidden = !S.fixtures.some((g) => g.items.length > 0);
+    $("mvr-pick").textContent = m ? "Andere Datei laden" : "MVR-Datei laden";
+    $("mvr-pick").classList.toggle("primary", !m);
+    $("mvr-info").textContent = m
+      ? `${m.file}: ${m.count} ${m.count === 1 ? "Fixture" : "Fixtures"}, ${m.usable} mit Dimmer oder RGB`
+      : "";
+    $("mvr-body").hidden = !m;
+    if (!m || m.at !== exportFor) toggleExport(false);
+    if (!m) return;
+
+    const signature = S.fixtures
+      .map((g) => g.id + ":" + g.title + "|" + g.items.map((i) => i.key + "=" + i.name).join("|"))
+      .join("||");
+    if (signature !== matchFor) {
+      matchFor = signature;
+      matchRows = new Map();
+      const list = $("mvr-rows");
+      list.replaceChildren();
+      for (const group of S.fixtures) {
+        if (group.items.length === 0) continue;
+        const head = el("li", "lamp-group");
+        head.textContent = group.title;
+        list.append(head);
+        for (const item of group.items) {
+          const row = buildMatchRow(item);
+          matchRows.set(item.key, row);
+          list.append(row.li);
+        }
+      }
+    }
+
+    for (const [key, row] of matchRows) {
+      const r = m.rows[key] || { status: "none" };
+      row.li.dataset.state = r.status === "ok" ? (r.applied ? "ok" : "idle") : r.status === "problem" ? "error" : "off";
+      if (document.activeElement !== row.input && !row.input.getAttribute("aria-invalid")) row.input.value = S.fids[key] || "";
+      const shown = JSON.stringify(r);
+      if (shown !== row.shown) {
+        row.shown = shown;
+        fillMatch(row.result, r);
+      }
+    }
+
+    const total = matchRows.size;
+    let text = `${m.matched} von ${total} ${total === 1 ? "Gerät hat" : "Geräten haben"} ein Fixture im Export.`;
+    if (m.open) text += ` ${m.open} ${m.open === 1 ? "weicht" : "weichen"} vom Patch ab.`;
+    else if (m.matched) text += " Der Patch stimmt damit überein.";
+    else text += " Trag bei jedem Gerät die Fixture-ID aus grandMA3 ein.";
+    $("mvr-summary").textContent = text;
+
+    // Übernehmen lässt sich nur, was in der gewählten Liste noch abweicht.
+    const scope = $("mvr-scope").value;
+    const open = S.fixtures
+      .filter((g) => scope === "all" || g.id === scope)
+      .flatMap((g) => g.items)
+      .filter((i) => m.rows[i.key] && m.rows[i.key].status === "ok" && !m.rows[i.key].applied).length;
+    $("mvr-apply").disabled = open === 0;
+  }
+
+  function buildMatchRow(item) {
+    const li = el("li", "match-row");
+    const led = el("span", "led");
+    led.setAttribute("aria-hidden", "true");
+    const input = el("input", "addr-input fid");
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = "ID";
+    input.setAttribute("aria-label", `Fixture-ID für ${item.name}`);
+    const name = el("span", "match-name");
+    name.textContent = item.name;
+    const result = el("div", "match-result");
+    const error = el("span", "field-error");
+    error.setAttribute("aria-live", "polite");
+
+    input.addEventListener("focus", () => input.select());
+    input.addEventListener("change", async () => {
+      error.textContent = "";
+      input.removeAttribute("aria-invalid");
+      try {
+        apply(await call("/api/mvr/id", { key: item.key, fid: input.value }));
+      } catch (err) {
+        error.textContent = err.message;
+        input.setAttribute("aria-invalid", "true");
+      }
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      // Enter übernimmt und springt zum nächsten Gerät.
+      const keys = [...matchRows.keys()];
+      const next = matchRows.get(keys[keys.indexOf(item.key) + 1]);
+      if (next) next.input.focus();
+      else input.blur();
+    });
+    li.append(led, input, name, result, error);
+    return { li, input, result, error, shown: "" };
+  }
+
+  /** Schreibt, welches Fixture zu einer Fixture-ID gehört und welche Adressen es mitbringt. */
+  function fillMatch(node, r) {
+    node.replaceChildren();
+    if (r.status === "none") return;
+    if (r.status === "problem") {
+      node.append(r.text);
+      return;
+    }
+    const fixture = el("span", "match-fixture");
+    fixture.textContent = r.fixture.name || `Fixture ${r.fixture.id}`;
+    const type = el("small");
+    type.textContent = [r.fixture.type, r.fixture.mode].filter(Boolean).join(", ");
+    fixture.append(type);
+
+    const addrs = el("span", "match-addrs");
+    for (const [label, addr, footprint] of [["Dimmer", r.entry.dim, 1], ["RGB", r.entry.rgb, 3], ["Shutter", r.entry.shutter, 1]]) {
+      if (!addr) continue;
+      const part = el("span");
+      const caption = el("i");
+      caption.textContent = label;
+      part.append(caption, " " + formatAddress(addr) + (footprint === 3 ? "–" + String(addr.a + 2).padStart(3, "0") : ""));
+      addrs.append(part);
+    }
+    // Der Stand steht hinter den Adressen in derselben Zeile.
+    const state = el("span", "match-state");
+    state.textContent = r.applied ? "steht so im Patch" : "weicht vom Patch ab";
+    addrs.append(state);
+    node.append(fixture, addrs);
+    if (r.hint) {
+      const hint = el("span", "match-hint");
+      hint.textContent = r.hint;
+      node.append(hint);
+    }
+  }
+
+  /** Liste aller Fixtures des Imports zum Nachschlagen der Fixture-IDs. */
+  async function toggleExport(open) {
+    const box = $("mvr-fixtures");
+    $("mvr-list").setAttribute("aria-expanded", String(open));
+    box.hidden = !open;
+    if (!open) return;
+    exportFor = S.mvr.at;
+    box.replaceChildren();
+    let fixtures;
+    try {
+      ({ fixtures } = await call("/api/mvr/fixtures"));
+    } catch (err) {
+      const p = el("p");
+      p.textContent = err.message;
+      box.append(p);
+      return;
+    }
+    const list = el("ul");
+    const limit = 1000;
+    for (const f of fixtures.slice(0, limit)) {
+      const li = el("li");
+      const id = el("span", "x-id");
+      id.textContent = f.id || "–";
+      const name = el("span", "x-name");
+      name.textContent = f.name || "Ohne Namen";
+      const sub = el("small");
+      const notes = [[f.type, f.mode].filter(Boolean).join(", ")];
+      if (f.parts > 1) notes.push(`${f.parts} Subfixtures: ${f.id}.1 bis ${f.id}.${f.parts}`);
+      if (f.note) notes.push(f.note);
+      sub.textContent = notes.filter(Boolean).join(". ");
+      name.append(sub);
+      const addr = el("span", "x-addr");
+      addr.textContent = formatAddress(f.address);
+      li.append(id, name, addr);
+      list.append(li);
+    }
+    box.append(list);
+    if (fixtures.length > limit) {
+      const p = el("p");
+      p.textContent = `Und ${fixtures.length - limit} weitere.`;
+      box.append(p);
+    }
   }
 
   /** Liste der WLED-Geräte mit ihrer Aufteilung in Gruppen. */
@@ -592,6 +783,78 @@
 
   twoStep($("clear"), "Wirklich leeren?", () => change("/api/patch/clear", { scope: $("scope").value }, $("clear")));
 
+  // ------------------------------------------------- Patch aus grandMA3
+
+  $("mvr-pick").addEventListener("click", () => $("mvr-file").click());
+
+  $("mvr-file").addEventListener("change", async () => {
+    const input = $("mvr-file");
+    const file = input.files && input.files[0];
+    if (!file) return;
+    const msg = $("mvr-msg");
+    const button = $("mvr-pick");
+    msg.textContent = "";
+    button.disabled = true;
+    try {
+      // Gelesen wird hier im Browser; zum Gerät gehen nur Fixtures und Adressen.
+      const result = await Mvr.readMvr(Mvr.fromFile(file));
+      if (result.fixtures.length === 0) throw new Error("In der Datei steht kein Fixture.");
+      apply(await call("/api/mvr/load", { file: file.name, provider: result.provider, fixtures: result.fixtures }));
+    } catch (err) {
+      msg.textContent =
+        err.code === "not_zip" && /\.xml$/i.test(file.name)
+          ? "Das ist der XML-Export. Wähl in grandMA3 im Export-Fenster den Dateityp MVR."
+          : err.code === "not_zip"
+            ? "Das ist keine MVR-Datei. Wähl die Datei aus dem Patch-Export von grandMA3, Dateityp MVR."
+            : err.message;
+    }
+    button.disabled = false;
+    input.value = ""; // dieselbe Datei lässt sich so noch einmal wählen
+  });
+
+  $("mvr-apply").addEventListener("click", () => change("/api/mvr/apply", { scope: $("mvr-scope").value }));
+  $("mvr-scope").addEventListener("change", () => renderMatch());
+
+  function toggleSeq(open) {
+    $("mvr-seq").setAttribute("aria-expanded", String(open));
+    $("mvr-seq-form").hidden = !open;
+    $("mvr-seq-msg").textContent = "";
+    if (open) $("mvr-seq-start").focus();
+  }
+  $("mvr-seq").addEventListener("click", () => toggleSeq($("mvr-seq-form").hidden));
+  $("mvr-seq-start").addEventListener("focus", () => $("mvr-seq-start").select());
+
+  /** Vergibt oder leert die IDs einer Liste. Was in einzelnen Feldern falsch stand, ist damit überholt. */
+  async function setIds(body) {
+    const state = await call("/api/mvr/ids", body);
+    for (const row of matchRows.values()) {
+      row.input.removeAttribute("aria-invalid");
+      row.error.textContent = "";
+    }
+    apply(state);
+  }
+
+  $("mvr-seq-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await setIds({ scope: $("mvr-scope").value, start: $("mvr-seq-start").value });
+      toggleSeq(false);
+    } catch (err) {
+      $("mvr-seq-msg").textContent = err.message;
+    }
+  });
+  twoStep($("mvr-seq-clear"), "Wirklich leeren?", async () => {
+    try {
+      await setIds({ scope: $("mvr-scope").value });
+      toggleSeq(false);
+    } catch (err) {
+      $("mvr-seq-msg").textContent = err.message;
+    }
+  });
+
+  $("mvr-list").addEventListener("click", () => toggleExport($("mvr-fixtures").hidden));
+  twoStep($("mvr-remove"), "Wirklich entfernen?", () => change("/api/mvr/remove", {}, $("mvr-remove")));
+
   for (const id of ["mode-auto", "mode-always"]) {
     $(id).addEventListener("change", (e) => change("/api/settings", { mode: e.target.value }));
   }
@@ -690,7 +953,7 @@
     $("project-rename").setAttribute("aria-expanded", String(mode === "rename"));
     $("project-copy-row").hidden = mode !== "new";
     $("project-copy").checked = false;
-    $("project-copy-text").textContent = `Patch aus „${current.name}“ übernehmen`;
+    $("project-copy-text").textContent = `Patch und Fixture-IDs aus „${current.name}“ übernehmen`;
     $("project-submit").textContent = mode === "new" ? "Projekt anlegen" : "Umbenennen";
     $("project-name").value = mode === "rename" ? current.name : "";
     $("project-msg").textContent = "";

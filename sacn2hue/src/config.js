@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { validStored } = require("./mvr-import");
 
 const DEFAULTS = {
   // { ip, id, name, username, clientkey, appId }
@@ -17,7 +18,7 @@ const DEFAULTS = {
   // Gelten wie die Bridge für alle Projekte.
   wled: [],
 
-  // Projekte: { id, name, areaId, patch, strobe }. Eines ist immer gewählt.
+  // Projekte: { id, name, areaId, patch, strobe, fids, mvr }. Eines ist immer gewählt.
   projects: [],
   projectId: null,
 
@@ -26,6 +27,10 @@ const DEFAULTS = {
   areaId: null,
   // Schlüssel der Lampe -> { dim: {u,a}|null, rgb: {u,a}|null, shutter: {u,a}|null }
   patch: {},
+  // Schlüssel der Lampe -> Fixture-ID aus grandMA3, etwa "101" oder "21.3"
+  fids: {},
+  // Aus grandMA3 importierter Patch, siehe mvr-import.js. null: keiner geladen.
+  mvr: null,
 
   settings: {
     enabled: true,
@@ -127,6 +132,8 @@ class Config {
       p.areaId = typeof p.areaId === "string" ? p.areaId : null;
       p.patch = p.patch && typeof p.patch === "object" ? p.patch : {};
       p.strobe = { ...DEFAULTS.settings.strobe, ...(p.strobe || {}) };
+      p.fids = p.fids && typeof p.fids === "object" ? p.fids : {};
+      p.mvr = validStored(p.mvr) ? p.mvr : null;
     }
     if (d.projects.length === 0) {
       d.projects.push({
@@ -135,6 +142,8 @@ class Config {
         areaId: d.areaId,
         patch: d.patch,
         strobe: d.settings.strobe,
+        fids: {},
+        mvr: null,
       });
     }
     if (!d.projects.some((p) => p.id === d.projectId)) d.projectId = d.projects[0].id;
@@ -152,6 +161,8 @@ class Config {
     d.areaId = project.areaId;
     d.patch = project.patch;
     d.settings.strobe = project.strobe;
+    d.fids = project.fids;
+    d.mvr = project.mvr;
   }
 
   /** Trägt den Arbeitsstand ins gewählte Projekt zurück. */
@@ -161,6 +172,8 @@ class Config {
     project.areaId = d.areaId;
     project.patch = d.patch;
     project.strobe = d.settings.strobe;
+    project.fids = d.fids;
+    project.mvr = d.mvr;
   }
 
   _checkName(name, exceptId) {
@@ -190,8 +203,9 @@ class Config {
 
   /**
    * Legt ein Projekt an und wechselt dorthin.
-   * @param {boolean} copy true: Bereich, Patch und Strobe des aktuellen Projekts
-   *   übernehmen. false: leerer Patch, Bereich und Strobe-Einstellungen bleiben.
+   * @param {boolean} copy true: Bereich, Patch, Strobe, Fixture-IDs und den
+   *   Import aus grandMA3 des aktuellen Projekts übernehmen. false: leerer
+   *   Patch ohne Fixture-IDs, Bereich und Strobe-Einstellungen bleiben.
    */
   createProject(name, copy) {
     if (this.data.projects.length >= MAX_PROJECTS) {
@@ -206,6 +220,8 @@ class Config {
       areaId: current.areaId,
       patch: copy ? clone(current.patch) : {},
       strobe: clone(current.strobe),
+      fids: copy ? clone(current.fids) : {},
+      mvr: copy ? clone(current.mvr) : null,
     };
     this.data.projects.push(project);
     this._useProject(project);

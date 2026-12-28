@@ -7,6 +7,7 @@ const path = require("path");
 const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address");
 const { ProjectError } = require("./config");
 const { WledError, newDevice, checkGrouping } = require("./wled");
+const { ImportError, checkImport, checkFid, sequence, overview, applyImport, listFixtures } = require("./mvr-import");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -71,6 +72,9 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       projectId: d.projectId,
       areaId: d.areaId,
       patch: d.patch,
+      // Fixture-IDs der Lampen und der Abgleich mit dem Import aus grandMA3
+      fids: d.fids,
+      mvr: d.mvr ? overview(d.mvr, d.fids, engine.fixtureGroups().flatMap((g) => g.items), d.patch) : null,
       settings: {
         enabled: d.settings.enabled,
         mode: d.settings.mode,
@@ -141,6 +145,15 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
     if (d.areas.length && !d.areas.some((a) => a.id === d.areaId)) d.areaId = d.areas[0].id;
     engine.configChanged({ restart: d.areaId !== before });
     return state();
+  }
+
+  function importFailure(err) {
+    return err instanceof ImportError ? new ApiError(400, err.code, err.message) : err;
+  }
+
+  function requireImport() {
+    if (!config.data.mvr) throw new ApiError(409, "no_import", "Lad zuerst eine MVR-Datei aus grandMA3.");
+    return config.data.mvr;
   }
 
   function readAddress(value, footprint, label) {
@@ -260,6 +273,69 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
       return state();
     },
 
+    // ------------------------------------------------- Import aus grandMA3
+
+    "POST /api/mvr/load": async (body) => {
+      try {
+        config.data.mvr = checkImport(body);
+      } catch (err) {
+        throw importFailure(err);
+      }
+      engine.configChanged();
+      return state();
+    },
+
+    // Alle Fixtures des Imports zum Nachschlagen
+    "GET /api/mvr/fixtures": async () => ({ fixtures: listFixtures(requireImport()) }),
+
+    "POST /api/mvr/remove": async () => {
+      config.data.mvr = null;
+      engine.configChanged();
+      return state();
+    },
+
+    // Fixture-ID einer Lampe setzen; leer nimmt sie wieder weg.
+    "POST /api/mvr/id": async (body) => {
+      if (!fixturesIn("all").some((item) => item.key === body.key)) {
+        throw new ApiError(400, "bad_key", "Diese Lampe oder Gruppe gibt es hier nicht.");
+      }
+      let fid;
+      try {
+        fid = checkFid(body.fid);
+      } catch (err) {
+        throw importFailure(err);
+      }
+      if (fid) config.data.fids[body.key] = fid;
+      else delete config.data.fids[body.key];
+      engine.configChanged();
+      return state();
+    },
+
+    // Fixture-IDs der Reihe nach vergeben (start) oder wegnehmen (ohne start).
+    "POST /api/mvr/ids": async (body) => {
+      const items = fixturesIn(body.scope);
+      if (body.start === undefined || body.start === null) {
+        for (const item of items) delete config.data.fids[item.key];
+      } else {
+        let ids;
+        try {
+          ids = sequence(body.start, items.length);
+        } catch (err) {
+          throw importFailure(err);
+        }
+        items.forEach((item, i) => (config.data.fids[item.key] = ids[i]));
+      }
+      engine.configChanged();
+      return state();
+    },
+
+    // Adressen aller zugeordneten Lampen in den Patch übertragen.
+    "POST /api/mvr/apply": async (body) => {
+      const changed = applyImport(requireImport(), config.data.fids, fixturesIn(body.scope), config.data.patch);
+      engine.configChanged();
+      return { ...state(), changed };
+    },
+
     // ------------------------------------------------------------- WLED
 
     "POST /api/wled/discover": async () => {
@@ -356,13 +432,13 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
     },
   };
 
-  function readBody(req) {
+  function readBody(req, limit) {
     return new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
       req.on("data", (c) => {
         size += c.length;
-        if (size > 65536) {
+        if (size > limit) {
           reject(new ApiError(413, "too_large", "Anfrage zu groß."));
           req.destroy();
           return;
@@ -465,7 +541,8 @@ function createServer({ config, engine, stream, api, wledApi = null, publicDir, 
           if (!/^application\/json\b/i.test(req.headers["content-type"] || "")) {
             throw new ApiError(415, "bad_type", "Erwartet wird JSON.");
           }
-          body = await readBody(req);
+          // Ein importierter Patch darf größer sein als die übrigen Anfragen.
+          body = await readBody(req, url.pathname === "/api/mvr/load" ? 4 * 1024 * 1024 : 65536);
         }
         sendJson(res, 200, await route(body));
       } catch (err) {

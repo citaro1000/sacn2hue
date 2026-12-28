@@ -1,5 +1,11 @@
 # Änderungen
 
+## 1.5.0
+
+- Patch aus grandMA3 übernehmen: MVR-Datei aus dem Patch-Export laden, jedem Gerät seine Fixture-ID geben, Adressen mit einem Knopf in den Patch übertragen.
+- Wo Dimmer, RGB und Shutter liegen, liest sacn2hue aus den Fixture-Typen in der Datei. LED-Leisten mit Subfixtures passen auf WLED-Gruppen (21.1, 21.2, ...).
+- Die Fixture-IDs und der geladene Export gehören zum Projekt. Nach einem Umpatchen am Pult genügt es, die neue Datei zu laden und zu übernehmen.
+
 ## 1.4.0
 
 - WLED als zweite Ausgabe: WLED-Geräte hinzufügen, den Strip in Gruppen teilen (ein Stück, gleich große Gruppen oder die Segmente aus WLED) und jede Gruppe wie eine Hue-Lampe patchen, mit Dimmer, RGB und Shutter.

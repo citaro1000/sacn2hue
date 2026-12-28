@@ -72,11 +72,22 @@ async function serve({ wledApi = null, dmx = {} } = {}) {
       req.end(data);
     });
 
+  const get = (urlPath) =>
+    new Promise((resolve, reject) => {
+      http
+        .get({ host: "127.0.0.1", port: server.address().port, path: urlPath }, (res) => {
+          let text = "";
+          res.on("data", (c) => (text += c));
+          res.on("end", () => resolve({ status: res.statusCode, json: JSON.parse(text) }));
+        })
+        .on("error", reject);
+    });
+
   const close = () => {
     clearTimeout(config._timer);
     server.close();
   };
-  return { config, engine, sacn, stream, sent, restarts, post, close };
+  return { config, engine, sacn, stream, sent, restarts, post, get, close };
 }
 
 module.exports = { serve, tempDir };

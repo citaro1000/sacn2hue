@@ -6,7 +6,7 @@ WORKDIR /app
 
 # Versionsstempel. Er ändert sich mit jeder Ausgabe, damit der Bau alle
 # folgenden Schritte neu ausführt und keine ältere Programmkopie wiederverwendet.
-RUN echo "1.4.0" > /app/VERSION
+RUN echo "1.5.0" > /app/VERSION
 
 # Node.js und die eine Bibliothek, die sacn2hue braucht (DTLS zur Bridge).
 # npm wird nur für die Installation gebraucht und danach wieder entfernt.

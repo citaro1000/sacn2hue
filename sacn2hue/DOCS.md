@@ -64,6 +64,7 @@ Dimmer für eine ganze Gruppe.
   wahlweise mit 4 Kanälen (Dimmer, R, G, B), 5 Kanälen (Dimmer, R, G, B,
   Shutter) oder 3 Kanälen (R, G, B).
 - **Blinken** lässt eine Lampe kurz aufleuchten, damit du sie im Raum findest.
+- Kommt dein Patch aus grandMA3, siehe „Patch aus grandMA3“ weiter unten.
 
 Die Ausgabe ist Dimmer mal Farbe, gerechnet mit 16 Bit je Farbe.
 
@@ -86,6 +87,59 @@ So passt der Kanal zu dem Geräteprofil, das du im Pult benutzt.
 Erlaubt sind 0,2 bis 12,5 Hz. Wie schnell Hue-Lampen noch sauber blitzen, ist
 an echter Hardware nicht erprobt. Fang langsam an und stell die schnellste
 Frequenz nach dem ein, was deine Lampen mitmachen.
+
+## Patch aus grandMA3
+
+Statt jede Adresse von Hand einzutragen, kannst du den Patch aus grandMA3
+übernehmen.
+
+**In grandMA3:** Patch öffnen, unten „Export“ wählen, als Dateityp MVR. Du
+kannst den ganzen Patch exportieren oder nur die ausgewählten Fixtures. Bei
+aktuellen Versionen liegt die Datei danach auf dem gewählten Laufwerk im Ordner
+`gma3_library/mvr`.
+
+**In sacn2hue**, Abschnitt „Patch aus grandMA3“:
+
+1. „MVR-Datei laden“. Gelesen wird die Datei im Browser; gespeichert werden
+   nur die Fixtures mit ihren Adressen.
+2. Gib jedem Gerät die Fixture-ID, die es in grandMA3 hat. Rechts daneben
+   steht sofort, welches Fixture dazu im Export steht und welche Adressen es
+   mitbringt. „IDs fortlaufend vergeben“ füllt eine ganze Liste, „Fixtures im
+   Export“ zeigt alle Fixtures der Datei zum Nachschlagen.
+3. „Patch übernehmen“ schreibt die Adressen aller zugeordneten Geräte in den
+   Patch. Geräte ohne Fixture-ID bleiben, wie sie sind.
+
+Die Fixture-IDs bleiben im Projekt gespeichert. Hast du am Pult umgepatcht,
+lädst du nur die neue Datei und übernimmst.
+
+**LED-Leisten und WLED:** Ein Fixture mit mehreren farbigen Teilen hat
+Subfixtures. Gib den WLED-Gruppen dann `21.1`, `21.2` und so weiter. Dimmer
+und Shutter des Fixtures gelten für alle seine Subfixtures. Prüf beim ersten
+Mal mit „Blinken“, ob die Reihenfolge stimmt.
+
+**Was aus dem Fixture-Typ gelesen wird:**
+
+- Dimmer: das Attribut `Dimmer`.
+- RGB: `ColorAdd_R`, `ColorAdd_G`, `ColorAdd_B` (oder `ColorRGB_Red`,
+  `ColorRGB_Green`, `ColorRGB_Blue`) auf drei Kanälen hintereinander.
+- Shutter: `Shutter1`.
+
+**Grenzen:**
+
+- Liegt RGB anders, etwa mit 16 Bit oder in anderer Reihenfolge, übernimmt
+  sacn2hue nur den Dimmer und sagt das dazu. Nimm für Hue und WLED einen Typ
+  mit 8-Bit-RGB.
+- Weiß, Amber und alle übrigen Kanäle bleiben unbeachtet.
+- Zugeordnet wird über die Fixture-ID (FID), nicht über die Channel-ID.
+- Bei Multipatch zählt das Hauptgerät.
+- In welchem DMX-Bereich der Shutter blitzt, liest sacn2hue nicht aus dem
+  Typ. Das stellst du unter „Strobe“ ein.
+- Der zweite Dateityp im Export-Fenster, das XML von grandMA3, lässt sich
+  nicht laden.
+
+Geprüft ist der Import mit selbst erzeugten MVR-Dateien nach der
+MVR-Spezifikation und mit Dateien aus Vectorworks und Capture, noch nicht mit
+einer Datei aus grandMA3 selbst.
 
 ## WLED
 

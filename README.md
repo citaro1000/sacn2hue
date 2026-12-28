@@ -2,7 +2,8 @@
 
 Empfängt sACN (E1.31) und steuert damit Philips-Hue-Lampen und WLED-Strips.
 Jede Lampe und jede Gruppe eines Strips ist ein Gerät mit Dimmer, RGB und
-Shutter. Alle drei Adressen patchst du getrennt in der Weboberfläche. Über den
+Shutter. Alle drei Adressen patchst du getrennt in der Weboberfläche oder
+übernimmst sie aus dem Patch von grandMA3 (MVR-Export). Über den
 Shutter-Kanal können die Geräte stroben.
 
 Läuft als App in Home Assistant (früher: Add-on) oder als Dienst auf einem
@@ -13,7 +14,7 @@ Die Bedienung beschreibt die [Anleitung](sacn2hue/DOCS.md).
 > **Stand der Erprobung:** Der komplette Weg (sACN-Empfang, Patch, Kopplung,
 > verschlüsselter Stream) ist gegen eine simulierte Bridge getestet. An einer
 > echten Hue Bridge lief das Programm noch nicht, die WLED-Ausgabe nur an einem
-> simulierten Gerät. Auch der Bau der App in
+> simulierten Gerät, der Import aus grandMA3 noch mit keiner Datei aus dem Pult. Auch der Bau der App in
 > Home Assistant ist noch nicht erprobt; der Betrieb hinter dem Ingress ist nur
 > nachgestellt. Rechne beim ersten Aufbau mit Nacharbeit.
 
@@ -94,7 +95,9 @@ Ist Port 80 schon belegt: `sudo PORT=8080 ./install.sh`.
 
 Im Ordner `sacn2hue/tools` liegen eine simulierte Bridge, ein simuliertes
 WLED-Gerät (`node tools/mock-wled.js`, Adresse für die Oberfläche
-`127.0.0.1:8081`) und ein sACN-Testsender. Die simulierte Bridge braucht das Programm `openssl`. Die
+`127.0.0.1:8081`) und ein sACN-Testsender. `node tools/make-mvr.js` schreibt
+eine MVR-Datei, mit der sich der Import aus grandMA3 ohne Pult ausprobieren
+lässt. Die simulierte Bridge braucht das Programm `openssl`. Die
 Befehle laufen im Unterordner `sacn2hue`, einmalig vorher `npm install`.
 
 ```bash
@@ -148,10 +151,12 @@ src/hue-api.js      Bridge suchen, koppeln, Bereiche lesen
 src/hue-stream.js   Verschlüsselter Entertainment-Stream (DTLS)
 src/wled.js         WLED-Geräte lesen, in Gruppen teilen, per UDP ansteuern
 src/mdns.js         Gerätesuche im Netz
+src/mvr-import.js   Patch aus grandMA3: Abgleich über die Fixture-ID
+public/mvr.js       MVR- und GDTF-Dateien lesen (läuft im Browser)
 src/web.js          Weboberfläche und ihre Schnittstelle
 src/config.js       Einstellungen speichern
 public/             Die Oberfläche selbst (HTML, CSS, JavaScript, Schrift)
-tools/              Simulierte Bridge, simuliertes WLED-Gerät und Testsender
+tools/              Simulierte Bridge, simuliertes WLED-Gerät, Testsender, Beispiel-MVR
 test/               Automatische Tests
 
 config.yaml         Beschreibung der App für Home Assistant
