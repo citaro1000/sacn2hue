@@ -217,26 +217,38 @@ function unusable(fixture) {
  * @param {object} [types] von Hand eingetragene Kanalbelegungen je Typ und Modus
  * @returns {{status:"none"}|{status:"problem",text:string}|{status:"ok",fixture:object,entry:object,hint:string}}
  */
+/** Sucht das Fixture zu einer Fixture-ID; „21.3“ meint das dritte Subfixture von 21. */
+function locate(index, fid) {
+  if (!fid) return { fixture: null, sub: null };
+  if (index.has(fid)) return { fixture: index.get(fid), sub: null };
+  const m = /^(.+)\.(\d+)$/.exec(fid);
+  if (m && index.has(m[1])) return { fixture: index.get(m[1]), sub: Number(m[2]) };
+  return { fixture: null, sub: null };
+}
+
 function resolve(index, fid, types = {}) {
   if (!fid) return { status: "none" };
   const problem = (message) => ({ status: "problem", text: message });
 
-  let fixture = index.get(fid);
-  let sub = null;
-  if (!fixture) {
-    const m = /^(.+)\.(\d+)$/.exec(fid);
-    if (m && index.has(m[1])) {
-      fixture = index.get(m[1]);
-      sub = Number(m[2]);
-    }
-  }
+  const { fixture, sub } = locate(index, fid);
   if (!fixture) return problem(`Im Export gibt es kein Fixture ${fid}.`);
 
   // Eine von Hand eingetragene Kanalbelegung geht dem vor, was in der Datei steht.
   const manual = types[typeKey(fixture.type, fixture.mode)];
   if (manual && !fixture.address) return problem(unusable({ ...fixture, note: "unpatched" }));
-  const at = (channel) => (channel ? fixture.address + channel - 1 : 0);
-  const cells = manual ? [[at(manual.dim), at(manual.rgb), at(manual.shutter)]] : decodeCells(fixture.cells);
+  // Ein Gerät endet mit seinem Universum: Ein Kanal dahinter ist keine Adresse
+  // im nächsten Universum, sondern passt nicht.
+  const room = fixture.address ? 512 - ((fixture.address - 1) % 512) : 0;
+  let beyond = false;
+  const at = (channel, footprint) => {
+    if (!channel) return 0;
+    if (channel + footprint - 1 > room) {
+      beyond = true;
+      return 0;
+    }
+    return fixture.address + channel - 1;
+  };
+  const cells = manual ? [[at(manual.dim, 1), at(manual.rgb, 3), at(manual.shutter, 1)]] : decodeCells(fixture.cells);
   if (cells.length === 0) return problem(unusable(fixture));
   if (sub === null && cells.length > 1) {
     return problem(`Fixture ${fixture.id} hat ${cells.length} Subfixtures. Schreib ${fixture.id}.1 bis ${fixture.id}.${cells.length}.`);
@@ -249,7 +261,7 @@ function resolve(index, fid, types = {}) {
   const cell = cells[sub === null ? 0 : sub - 1];
 
   const entry = { dim: null, rgb: null, shutter: null };
-  let misfit = false;
+  let misfit = beyond;
   for (const [role, absolute, footprint] of [["dim", cell[0], 1], ["rgb", cell[1], 3], ["shutter", cell[2], 1]]) {
     try {
       entry[role] = toAddress(absolute, footprint);
@@ -360,4 +372,29 @@ function applyImport(mvr, fids, items, patch, types = {}) {
   return changed;
 }
 
-module.exports = { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, listFixtures, validStored, checkLayout, cleanTypes, listTypes, typeKey, cleanId, ImportError, MAX_FIXTURES };
+/**
+ * Nach einer Änderung an der Kanalbelegung eines Fixture-Typs: überträgt die
+ * neuen Adressen in den Patch aller Geräte, denen ein Fixture dieses Typs
+ * zugeordnet ist. So kommt bei den Lampen an, was eingetragen wurde.
+ * @returns {{matched:number, changed:number, problems:number}} zugeordnete
+ *   Geräte, davon neu gepatcht, davon ohne brauchbare Adresse
+ */
+function applyType(mvr, fids, items, patch, types, type, mode) {
+  const index = buildIndex(mvr);
+  const result = { matched: 0, changed: 0, problems: 0 };
+  for (const item of items) {
+    const { fixture } = locate(index, fids[item.key]);
+    if (!fixture || fixture.type !== type || fixture.mode !== mode) continue;
+    result.matched += 1;
+    const row = resolve(index, fids[item.key], types);
+    if (row.status !== "ok") {
+      result.problems += 1;
+    } else if (!sameEntry(row.entry, patch[item.key])) {
+      patch[item.key] = row.entry;
+      result.changed += 1;
+    }
+  }
+  return result;
+}
+
+module.exports = { checkImport, checkFid, sequence, resolve, buildIndex, overview, applyImport, applyType, listFixtures, validStored, checkLayout, cleanTypes, listTypes, typeKey, cleanId, ImportError, MAX_FIXTURES };

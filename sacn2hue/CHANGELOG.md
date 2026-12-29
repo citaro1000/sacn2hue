@@ -1,5 +1,10 @@
 # Änderungen
 
+## 1.9.1
+
+- Behoben: Eine Änderung unter „Fixture-Typen“ stand nur in der Liste des Abgleichs. Im Patch und bei den Lampen kam sie erst an, wenn man danach noch einmal „Patch übernehmen“ wählte. Jetzt geht sie sofort in den Patch aller Geräte, denen ein Fixture dieses Typs zugeordnet ist. Unter dem Typ steht, wie viele Geräte das waren.
+- Behoben: Ein von Hand eingetragener Kanal hinter dem Ende des Universums ergab eine Adresse im nächsten Universum. Er gilt jetzt als nicht passend.
+
 ## 1.9.0
 
 - WLED: Je Gerät lässt sich ein Preset wählen, das der Strip nach dem Freigeben zeigt. Abgerufen wird es, sobald das sACN ausbleibt oder die Ausgabe ausgeschaltet wird, und nur bei Strips, die vorher Daten bekommen haben.

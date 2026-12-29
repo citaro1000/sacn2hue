@@ -1,6 +1,6 @@
 # sacn2hue als Home-Assistant-App (früher: Add-on).
 name: sacn2hue
-version: "1.9.0"
+version: "1.9.1"
 slug: sacn2hue
 description: Steuert Philips-Hue-Lampen, WLED-Strips und Bluetooth-Lampen per sACN vom Lichtpult. Mit Oberfläche zum Patchen.
 url: https://github.com/citaro1000/sacn2hue

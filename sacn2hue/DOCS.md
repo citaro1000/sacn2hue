@@ -147,6 +147,14 @@ erste Kanal ab der Startadresse, bei RGB der Kanal für Rot. Die Angabe gilt
 für alle Fixtures dieses Typs, in allen Projekten und bei späteren Importen.
 „Zurück zur Datei“ nimmt sie wieder weg.
 
+Jede Änderung an einem Typ geht sofort in den Patch aller Geräte des
+geöffneten Projekts, denen ein Fixture dieses Typs zugeordnet ist; „Patch
+übernehmen“ brauchst du dafür nicht. Das gilt auch für Geräte, deren Patch du
+inzwischen von Hand geändert hast. Unter dem Typ steht, wie viele Geräte
+betroffen waren. Steht dort, dass noch kein Gerät zugeordnet ist, fehlt bei
+den Geräten die Fixture-ID. Ein Kanal, der hinter dem Ende des Universums
+läge, passt nicht und fehlt dann im Patch.
+
 **Dateien ohne Fixture-IDs:** Schreibt ein Programm bei allen Fixtures die
 Fixture-ID 0, lässt sich mit der Datei nichts zuordnen; sacn2hue sagt das nach
 dem Laden. Nimm dann den Export aus grandMA3 selbst, dort stehen die IDs drin.

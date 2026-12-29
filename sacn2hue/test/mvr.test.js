@@ -689,3 +689,86 @@ test("Schnittstelle: Fixture-Typen von Hand, für alle Projekte und über einen 
     s.close();
   }
 });
+
+test("Schnittstelle: Eine Änderung am Fixture-Typ geht sofort in den Patch und zu den Lampen", async () => {
+  // Fixture 401 beginnt auf 3.218: Dimmer voll, auf dem zweiten Kanal Rot voll
+  const dmx = { 3: new Uint8Array(512) };
+  dmx[3][217] = 255;
+  dmx[3][218] = 255;
+  const s = await serve({ dmx });
+  try {
+    s.config.data.areas[0].channels.push({ id: 1, key: "lampe2", name: "Spot 2" }, { id: 2, key: "lampe3", name: "Wash" }, { id: 3, key: "lampe4", name: "Frei" });
+    s.engine.configChanged();
+    const result = await read(plannerMvr({ ids: true }));
+    await s.post("/api/mvr/load", { file: "haus.mvr", provider: result.provider, fixtures: result.fixtures });
+    await s.post("/api/mvr/id", { key: "lampe1", fid: "401" });
+    await s.post("/api/mvr/id", { key: "lampe3", fid: "403" });
+    let r = await s.post("/api/mvr/apply", {});
+    assert.deepEqual(r.json.patch.lampe1, { dim: { u: 3, a: 218 }, rgb: null, shutter: null });
+    // Lampe 2 bekommt ihr Fixture erst jetzt und ist noch nicht übernommen.
+    await s.post("/api/mvr/id", { key: "lampe2", fid: "402" });
+    // Lampe 3 hat einen anderen Typ und einen Patch von Hand.
+    await s.post("/api/patch", { key: "lampe3", dim: { u: 1, a: 7 } });
+    const lamp1 = () => s.stream.frames.at(-1).find((c) => c.id === 0);
+
+    s.engine.tick();
+    assert.deepEqual(lamp1(), { id: 0, r: 65535, g: 65535, b: 65535 }, "nur Dimmer: weiß");
+
+    const par = { type: "Litecraft LED Par 64 AT3", mode: "Mode 4" };
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 2, shutter: 5 });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 2, problems: 0 });
+    assert.deepEqual(r.json.patch.lampe1, { dim: { u: 3, a: 218 }, rgb: { u: 3, a: 219 }, shutter: { u: 3, a: 222 } });
+    assert.deepEqual(r.json.patch.lampe2, { dim: { u: 3, a: 225 }, rgb: { u: 3, a: 226 }, shutter: { u: 3, a: 229 } }, "auch das noch nicht übernommene Gerät");
+    assert.deepEqual(r.json.patch.lampe3, { dim: { u: 1, a: 7 }, rgb: null, shutter: null }, "ein anderer Typ bleibt unberührt");
+    assert.equal(r.json.patch.lampe4, undefined);
+    assert.deepEqual([r.json.mvr.rows.lampe1.applied, r.json.mvr.rows.lampe2.applied, r.json.mvr.open], [true, true, 1]);
+
+    // Bei der Lampe kommt jetzt die Farbe an.
+    s.engine.tick();
+    assert.deepEqual(lamp1(), { id: 0, r: 65535, g: 0, b: 0 });
+
+    // Dasselbe noch einmal ändert nichts.
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 2, shutter: 5 });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 0, problems: 0 });
+
+    // Ein Patch von Hand bei einem Gerät dieses Typs weicht der neuen Belegung.
+    await s.post("/api/patch", { key: "lampe1", rgb: null });
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 3, shutter: 6 });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 2, problems: 0 });
+    assert.deepEqual(r.json.patch.lampe1, { dim: { u: 3, a: 218 }, rgb: { u: 3, a: 220 }, shutter: { u: 3, a: 223 } });
+
+    // Ergibt die Belegung keine brauchbare Adresse, bleibt der Patch, wie er ist.
+    r = await s.post("/api/mvr/type", { ...par, dim: null, rgb: 510, shutter: null });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 0, problems: 2 });
+    assert.deepEqual(r.json.patch.lampe1.rgb, { u: 3, a: 220 });
+    assert.equal(r.json.mvr.rows.lampe1.status, "problem");
+
+    // Reicht nur ein Teil über das Ende des Universums hinaus, fehlt dieser Teil.
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 300, shutter: null });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 2, problems: 0 });
+    assert.deepEqual(r.json.patch.lampe1, { dim: { u: 3, a: 218 }, rgb: null, shutter: null });
+    assert.match(r.json.mvr.rows.lampe1.hint, /passt nicht in ein Universum/);
+    r = await s.post("/api/mvr/type", { ...par, dim: 1, rgb: 3, shutter: 6 });
+
+    // Zurück zur Datei: wieder nur der Dimmer.
+    r = await s.post("/api/mvr/type", { ...par, dim: null, rgb: null, shutter: null });
+    assert.deepEqual(r.json.applied, { matched: 2, changed: 2, problems: 0 });
+    assert.deepEqual(r.json.patch.lampe2, { dim: { u: 3, a: 225 }, rgb: null, shutter: null });
+    s.engine.tick();
+    assert.deepEqual(lamp1(), { id: 0, r: 65535, g: 65535, b: 65535 });
+
+    // Ein Typ, dem kein Gerät zugeordnet ist: gespeichert, im Patch ändert sich nichts.
+    await s.post("/api/mvr/id", { key: "lampe3", fid: "" });
+    const before = JSON.stringify((await s.get("/api/state")).json.patch);
+    r = await s.post("/api/mvr/type", { type: "Litecraft WashX.21", mode: "6ch", dim: 1, rgb: 2 });
+    assert.deepEqual(r.json.applied, { matched: 0, changed: 0, problems: 0 });
+    assert.equal(JSON.stringify(r.json.patch), before);
+
+    // Abgelehnte Eingaben ändern weder Typ noch Patch.
+    r = await s.post("/api/mvr/type", { ...par, rgb: 600 });
+    assert.equal(r.json.error, "bad_layout");
+    assert.equal(JSON.stringify((await s.get("/api/state")).json.patch), before);
+  } finally {
+    s.close();
+  }
+});

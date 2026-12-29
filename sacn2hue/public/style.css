@@ -328,6 +328,9 @@ body:not([data-hue="ok"]) .lens { opacity: 0.45; box-shadow: inset 0 0 0 2px rgb
 .type-fields .num { width: 3.8rem; min-height: 36px; }
 .type .btn { justify-self: start; }
 .type .field-error { margin: 0; }
+.type .field-error:empty, .type-note:empty { display: none; }
+/* Was eine Änderung am Typ im Patch bewirkt hat */
+.type-note { color: var(--muted); font-size: 13.5px; }
 #mvr-noids { margin: 12px 0 0; }
 
 /* Alle Fixtures des Exports zum Nachschlagen */
@@ -489,7 +492,7 @@ footer { padding-top: 18px; border-top: 1px solid var(--rule); color: var(--mute
   .match-fixture small { display: inline; margin-left: 8px; }
 
   .type { grid-template-columns: minmax(12rem, 1fr) auto auto; }
-  .type .field-error { grid-column: 1 / -1; }
+  .type .field-error, .type-note { grid-column: 1 / -1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

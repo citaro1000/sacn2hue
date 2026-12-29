@@ -33,6 +33,11 @@
   let matchFor = "";
   let exportFor = 0; // Import, dessen Fixtures gerade aufgelistet sind
   let typesShown = ""; // Fixture-Typen, die gerade aufgelistet sind
+  // Was aus der letzten Änderung an einem Fixture-Typ wurde: Typ und Modus -> Text.
+  // Die Zeilen werden bei jeder Änderung neu aufgebaut, der Hinweis soll bleiben.
+  const typeNotes = new Map();
+  const typeNoteNodes = new Map();
+  let typeNotesFor = null; // Import, zu dem die Hinweise gehören
   let scenesShown = ""; // Szenen, die gerade in der Auswahl stehen
   let haScenesShown = ""; // dasselbe für die Szenen aus Home Assistant
   let bleShown = ""; // Bluetooth-Lampen, die gerade aufgelistet sind
@@ -507,17 +512,42 @@
     return parts.join(", ");
   }
 
+  /** Sagt, was eine Änderung an einem Fixture-Typ im Patch bewirkt hat. */
+  function appliedText(a) {
+    if (!a) return "";
+    if (a.matched === 0) return "Gespeichert. Noch ist kein Gerät einem Fixture dieses Typs zugeordnet.";
+    const stuck = a.problems
+      ? ` Bei ${a.problems} ${a.problems === 1 ? "Gerät" : "Geräten"} ergibt das keine brauchbare Adresse, siehe Liste oben.`
+      : "";
+    if (a.changed) return `Im Patch geändert: ${a.changed} ${a.changed === 1 ? "Gerät" : "Geräte"}.${stuck}`;
+    if (a.problems === a.matched) return `Gespeichert.${stuck}`;
+    return `Gespeichert. Der Patch der zugeordneten Geräte stimmt schon.${stuck}`;
+  }
+
   /** Fixture-Typen des Imports mit ihrer Kanalbelegung: aus der Datei oder von Hand. */
   function renderTypes(types) {
+    // Hinweise gehören zu einem Import; mit einer anderen Datei beginnen sie neu.
+    const loaded = S.mvr ? S.mvr.at : null;
+    if (loaded !== typeNotesFor) {
+      typeNotesFor = loaded;
+      typeNotes.clear();
+      typesShown = "";
+    }
     const signature = JSON.stringify(types);
     const list = $("mvr-types-list");
     if (signature === typesShown) return;
     // Nicht neu aufbauen, während jemand in der Liste tippt.
     if (list.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
     typesShown = signature;
+    typeNoteNodes.clear();
     list.replaceChildren(
       ...types.map((t) => {
         const li = el("li", "type");
+        const noteKey = t.type + "\n" + t.mode;
+        const note = el("span", "type-note");
+        note.setAttribute("aria-live", "polite");
+        note.textContent = typeNotes.get(noteKey) || "";
+        typeNoteNodes.set(noteKey, note);
         const name = el("span", "type-name");
         name.textContent = t.type || "Ohne Typ";
         const sub = el("small");
@@ -536,10 +566,16 @@
         const save = async (values) => {
           error.textContent = "";
           try {
-            apply(await call("/api/mvr/type", { type: t.type, mode: t.mode, ...values }));
+            const result = await call("/api/mvr/type", { type: t.type, mode: t.mode, ...values });
+            typeNotes.set(noteKey, appliedText(result.applied));
+            apply(result);
           } catch (err) {
+            typeNotes.delete(noteKey);
             error.textContent = err.message;
           }
+          // Steht noch ein Feld der Liste im Fokus, bleibt die Zeile stehen: dort nachtragen.
+          const shown = typeNoteNodes.get(noteKey);
+          if (shown) shown.textContent = typeNotes.get(noteKey) || "";
         };
         for (const [key, label] of [["dim", "Dimmer"], ["rgb", "RGB"], ["shutter", "Shutter"]]) {
           const wrap = el("label");
@@ -570,7 +606,7 @@
           reset.addEventListener("click", () => save({ dim: null, rgb: null, shutter: null }));
           li.append(reset);
         }
-        li.append(error);
+        li.append(note, error);
         return li;
       })
     );
@@ -1126,6 +1162,12 @@
   });
 
   $("mvr-list").addEventListener("click", () => toggleExport($("mvr-fixtures").hidden));
+  // Verlässt jemand die Felder der Typenliste, zeigt sie wieder den gespeicherten Stand.
+  $("mvr-types-list").addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (S.mvr) renderTypes(S.mvr.types);
+    }, 0);
+  });
   $("mvr-types-toggle").addEventListener("click", () => {
     const open = $("mvr-types").hidden;
     $("mvr-types").hidden = !open;

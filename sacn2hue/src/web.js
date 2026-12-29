@@ -9,7 +9,7 @@ const { checkAddress, nextAddress, MAX_UNIVERSE } = require("../public/address")
 const { ProjectError } = require("./config");
 const { WledError, newDevice, checkGrouping } = require("./wled");
 const { cleanAddress } = require("./ledble");
-const { ImportError, checkImport, checkFid, sequence, overview, applyImport, listFixtures, checkLayout, typeKey } = require("./mvr-import");
+const { ImportError, checkImport, checkFid, sequence, overview, applyImport, applyType, listFixtures, checkLayout, typeKey } = require("./mvr-import");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -443,8 +443,11 @@ function createServer({ config, engine, stream, api, wledApi = null, ble = null,
       }
       if (layout) config.data.types[typeKey(type, mode)] = layout;
       else delete config.data.types[typeKey(type, mode)];
+      // Der Patch folgt sofort: Sonst stünde die neue Belegung nur in der Liste
+      // und bei den Lampen käme weiter die alte an.
+      const applied = applyType(requireImport(), config.data.fids, fixturesIn("all"), config.data.patch, config.data.types, type, mode);
       engine.configChanged();
-      return state();
+      return { ...state(), applied };
     },
 
     // Adressen aller zugeordneten Lampen in den Patch übertragen.
