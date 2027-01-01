@@ -19,6 +19,7 @@ RUN apk add --no-cache nodejs \
 
 COPY src ./src
 COPY public ./public
+COPY LICENSE ./LICENSE
 COPY run.sh /run.sh
 RUN chmod a+x /run.sh
 

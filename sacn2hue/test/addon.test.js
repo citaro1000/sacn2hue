@@ -28,6 +28,22 @@ test("die App-Beschreibung verlangt die Zugriffe, die das Programm braucht", () 
   }
 });
 
+test("die Lizenz liegt der App bei und ist überall dieselbe", () => {
+  const license = read("LICENSE");
+  // Commons Clause mit ausgefüllten Angaben, danach die MIT-Lizenz
+  assert.match(license, /^“Commons Clause” License Condition v1\.0\n/);
+  assert.match(license, /\nSoftware: sacn2hue\n\nLicense: MIT\n\nLicensor: (.+)\n/);
+  const licensor = /\nLicensor: (.+)\n/.exec(license)[1];
+  assert.ok(license.includes(`\nMIT License\n\nCopyright (c) 2026 ${licensor}\n`), "Rechteinhaber stimmt in beiden Teilen überein");
+  assert.ok(!/\[|<year>|<copyright holders>/.test(license), "keine Platzhalter mehr");
+  // dieselbe Datei im Repository, im Abbild und auf dem Pi
+  assert.equal(fs.readFileSync(path.join(root, "..", "LICENSE"), "utf8"), license);
+  assert.match(read("Dockerfile"), /^COPY LICENSE /m);
+  assert.match(read("install.sh"), /cp "\$SRC\/LICENSE" "\$APP\/"/);
+  assert.equal(JSON.parse(read("package.json")).license, "SEE LICENSE IN LICENSE");
+  assert.equal(JSON.parse(read("package-lock.json")).packages[""].license, "SEE LICENSE IN LICENSE");
+});
+
 test("Port der Oberfläche stimmt zwischen App-Beschreibung und Dockerfile überein", () => {
   const ingressPort = /^ingress_port: (\d+)$/m.exec(read("config.yaml"))[1];
   const port = /PORT=(\d+)/.exec(read("Dockerfile"))[1];

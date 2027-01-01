@@ -56,6 +56,7 @@ if [ "$SRC" != "$APP" ]; then
   mkdir -p "$APP"
   rm -rf "$APP/src" "$APP/public" "$APP/tools"
   cp -r "$SRC/src" "$SRC/public" "$SRC/tools" "$SRC/package.json" "$APP/"
+  if [ -f "$SRC/LICENSE" ]; then cp "$SRC/LICENSE" "$APP/"; fi
   if [ -f "$SRC/package-lock.json" ]; then cp "$SRC/package-lock.json" "$APP/"; fi
   if [ -d "$SRC/node_modules/node-dtls-client" ]; then
     rm -rf "$APP/node_modules"

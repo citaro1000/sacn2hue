@@ -178,6 +178,15 @@ DOCS.md             Anleitung, in Home Assistant unter „Dokumentation“
 install.sh          Einrichtung als Dienst auf dem Pi
 ```
 
-Einzige fremde Bibliothek ist `node-dtls-client` (MIT-Lizenz) für die
-Verschlüsselung zur Bridge. Die Schrift Barlow steht unter der SIL Open Font
-License (`public/fonts/OFL.txt`).
+## Lizenz
+
+sacn2hue steht unter der MIT-Lizenz mit der Zusatzbedingung „Commons Clause“.
+Der Text steht in [LICENSE](LICENSE), und nur er ist maßgeblich. Kurz gesagt:
+Du darfst sacn2hue nutzen, ändern und weitergeben. Nicht erlaubt ist, es zu
+verkaufen, also Dritten gegen Entgelt ein Produkt oder eine Dienstleistung
+anzubieten, deren Wert ganz oder im Wesentlichen aus sacn2hue stammt. Eine
+Open-Source-Lizenz im strengen Sinn ist das damit nicht.
+
+Fremde Bestandteile behalten ihre eigene Lizenz: die Bibliothek
+`node-dtls-client` für die Verschlüsselung zur Bridge (MIT-Lizenz) und die
+Schrift Barlow (SIL Open Font License, `public/fonts/OFL.txt`).

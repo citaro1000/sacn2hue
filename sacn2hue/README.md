@@ -18,3 +18,5 @@ Steuert Philips-Hue-Lampen und WLED-Strips per sACN (E1.31) vom Lichtpult.
 
 Hue-Lampen müssen in der Hue-App in einem Entertainment-Bereich liegen. Wie es
 geht, steht im Reiter „Dokumentation“.
+
+Lizenz: MIT mit der Zusatzbedingung „Commons Clause“, siehe `LICENSE`.
